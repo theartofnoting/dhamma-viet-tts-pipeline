@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Cloned / local workspaces & dependencies
+.vendor/
+external/
+dhamma_content/
+dist/
+build/
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+*.json.key
+credentials*.json
+
+# Audio caches & outputs
+.tts_cache/
+tts_cache/
+tts_outputs/
+outputs/
+preview_clips/
+*.wav
+*.mp3
+*.tmp
+*.tmp.*
+*.log
+.DS_Store

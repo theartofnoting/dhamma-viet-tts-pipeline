@@ -1,0 +1,16 @@
+# Google Colab GPU dependencies (preserves Colab's preinstalled CUDA torch/torchaudio)
+# Do NOT pin torch/torchaudio here so Colab CUDA runtime remains untouched
+sea-g2p>=0.9.0
+onnxruntime>=1.20.0
+numpy>=1.26,<2.4
+soundfile>=0.12.1
+soxr>=0.3.7
+kaldi-native-fbank>=1.20
+librosa>=0.11.0
+huggingface-hub>=0.36.0,<2.0
+tokenizers==0.22.2
+safetensors>=0.4.3
+transformers>=4.57.6,<6.0
+pypdf>=6.0.0
+google-api-python-client>=2.100.0
+google-auth>=2.23.0

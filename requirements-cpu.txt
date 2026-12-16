@@ -1,0 +1,12 @@
+# Torch-free local CPU inference dependencies (macOS / Linux / Windows)
+# Note: cit-voice-studio itself is cloned into .vendor/cit-voice-studio and imported directly on PYTHONPATH
+sea-g2p>=0.9.0
+onnxruntime>=1.20.0
+numpy>=1.26,<2.4
+soundfile>=0.12.1
+soxr>=0.3.7
+kaldi-native-fbank>=1.20
+librosa>=0.11.0
+huggingface-hub>=0.36.0,<2.0
+tokenizers==0.22.2
+pypdf>=6.0.0

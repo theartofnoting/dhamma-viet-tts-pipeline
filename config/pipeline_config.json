@@ -1,0 +1,45 @@
+{
+  "target_repo": "theartofnoting/dhamma_content",
+  "series_folder": "Aung Thu Kha",
+  "lineage_name": "Aung Thu Kha",
+  "sayadaw_name": "Aung Thu Kha",
+  "tts": {
+    "mode": "v3turbo",
+    "backend": "auto",
+    "precision": "fp32",
+    "voice": "Thái Sơn",
+    "threads": 4,
+    "bitrate": "64k",
+    "sample_rate_out": 24000,
+    "max_chunk_chars": 240,
+    "paragraph_pause_ms": 500,
+    "sentence_pause_ms": 200,
+    "trim_threshold": 0.0005,
+    "trim_pad_ms": 80,
+    "fade_ms": 6,
+    "max_retries": 3,
+    "retry_temperatures": [0.75, 0.65, 0.55]
+  },
+  "qa": {
+    "min_duration_sec": 0.25,
+    "min_peak_amp": 0.015,
+    "min_rms_amp": 0.0025,
+    "max_internal_gap_sec": 2.5,
+    "silence_block_amp": 0.0036,
+    "max_sec_per_char": 0.25,
+    "max_sec_grace": 10.0,
+    "min_chars_for_truncation_check": 60,
+    "min_sec_per_char": 0.022,
+    "expected_mean_volume_min_db": -24.0,
+    "expected_mean_volume_max_db": -12.0,
+    "spot_check_clip_sec": 30
+  },
+  "publish": {
+    "storage_warn_mb": 750.0,
+    "storage_fail_mb": 950.0,
+    "repo_max_mp3_mb": 5.0,
+    "default_long_talk_mode": "drive",
+    "default_short_talk_mode": "repo",
+    "drive_download_template": "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+  }
+}

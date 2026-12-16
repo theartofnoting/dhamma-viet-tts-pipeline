@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dhamma-viet-tts-pipeline"
+version = "1.0.0"
+description = "Private Vietnamese Dhamma TTS & Pāli/Burmese Dictionary Automation Pipeline (Local + Google Colab GPU)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "sea-g2p>=0.9.0",
+    "onnxruntime>=1.20.0",
+    "numpy>=1.26,<2.4",
+    "soundfile>=0.12.1",
+    "soxr>=0.3.7",
+    "kaldi-native-fbank>=1.20",
+    "librosa>=0.11.0",
+    "huggingface-hub>=0.36.0,<2.0",
+    "tokenizers==0.22.2",
+]
+
+[tool.setuptools.packages.find]
+include = ["pipeline*", "dictionaries*"]
