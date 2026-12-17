@@ -15,7 +15,14 @@ from .cit_tts_engine import (
     synthesize_talk,
     validate_prepared_paragraphs,
 )
-from .common import REPO_ROOT, discover_pending_talks, discover_talk_transcript, load_config, resolve_content_repo
+from .common import (
+    REPO_ROOT,
+    discover_pending_talks,
+    discover_talk_transcript,
+    load_config,
+    resolve_content_repo,
+    timestamps_path_for_mp3,
+)
 from .qa_audio import audit_mp3_deliverable
 from .sync_dict_from_content import PIPELINE_CSV, sync_and_validate
 
@@ -116,8 +123,22 @@ def run_orchestrator(
             keep_cache=True,
         )
         talk_clips_dir = (clips_dir / tid) if clips_dir is not None else None
-        qa = audit_mp3_deliverable(mp3_path, text_path=txt_path, extract_clips_dir=talk_clips_dir, qa_cfg=cfg["qa"])
-        results.append({"talk_id": tid, "mp3": str(mp3_path), "qa": qa})
+        ts_path = timestamps_path_for_mp3(mp3_path)
+        qa = audit_mp3_deliverable(
+            mp3_path,
+            text_path=txt_path,
+            extract_clips_dir=talk_clips_dir,
+            qa_cfg=cfg["qa"],
+            timestamps_path=ts_path if ts_path.is_file() else None,
+        )
+        results.append(
+            {
+                "talk_id": tid,
+                "mp3": str(mp3_path),
+                "timestamps": str(ts_path) if ts_path.is_file() else None,
+                "qa": qa,
+            }
+        )
         if not qa["passed"]:
             raise RuntimeError(f"Post-synthesis QA failed for {tid}: {qa['issues']}")
 

@@ -104,9 +104,37 @@ def unwrap_editorial_brackets(line: str) -> str:
     return re.sub(r"\[([^\]]+)\]", _repl, line)
 
 
-def extract_vietnamese_paragraphs(raw_text: str) -> List[str]:
-    """Normalize raw transcript lines into clean prose paragraphs preserving 100% of text."""
-    paragraphs: List[str] = []
+TIMESTAMP_PREFIX_RE = re.compile(
+    r"^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(?:Speaker\s+\d+\s*:?\s*)?",
+    re.IGNORECASE,
+)
+
+
+def parse_timestamp_to_seconds(timestamp: Optional[str]) -> Optional[float]:
+    """Convert MM:SS or H:MM:SS timestamp string into seconds."""
+    if not timestamp:
+        return None
+    parts = [p.strip() for p in timestamp.split(":")]
+    if len(parts) == 2 and all(p.isdigit() for p in parts):
+        return float(int(parts[0]) * 60 + int(parts[1]))
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        return float(int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2]))
+    return None
+
+
+def timestamps_path_for_mp3(mp3_path: Path) -> Path:
+    """Return canonical sidecar timestamps path (<stem>_viet.timestamps.json) for an MP3."""
+    return mp3_path.with_suffix(".timestamps.json")
+
+
+def meta_path_for_mp3(mp3_path: Path) -> Path:
+    """Return legacy/fallback sidecar metadata path (<stem>_viet.meta.json) for an MP3."""
+    return mp3_path.with_suffix(".meta.json")
+
+
+def extract_vietnamese_paragraph_entries(raw_text: str) -> List[Dict[str, Any]]:
+    """Extract normalized paragraphs with their 0-based paragraphIndex and original Burmese [MM:SS] timestamp."""
+    entries: List[Dict[str, Any]] = []
     for raw_line in raw_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("# "):
@@ -114,12 +142,13 @@ def extract_vietnamese_paragraphs(raw_text: str) -> List[str]:
         if re.match(r"^Title\s*\(\s*English\s*\)\s*:", line, re.IGNORECASE):
             continue
         line = re.sub(r"^Title\s*\([^)]+\)\s*:\s*", "", line, flags=re.IGNORECASE)
-        line = re.sub(
-            r"^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*(?:Speaker\s+\d+\s*:?\s*)?",
-            "",
-            line,
-            flags=re.IGNORECASE,
-        )
+
+        original_ts: Optional[str] = None
+        ts_match = TIMESTAMP_PREFIX_RE.match(line)
+        if ts_match:
+            original_ts = ts_match.group(1)
+            line = line[ts_match.end() :]
+
         if not line:
             continue
         line = re.sub(r"\*+([^*\n]+)\*+", r"\1", line)
@@ -134,8 +163,20 @@ def extract_vietnamese_paragraphs(raw_text: str) -> List[str]:
         line = re.sub(r"[ \t]{2,}", " ", line)
         line = re.sub(r"\s+([,.;:!?])", r"\1", line).strip()
         if line:
-            paragraphs.append(line)
-    return paragraphs
+            entries.append(
+                {
+                    "paragraphIndex": len(entries),
+                    "originalTimestamp": original_ts,
+                    "originalTimestampSec": parse_timestamp_to_seconds(original_ts),
+                    "text": line,
+                }
+            )
+    return entries
+
+
+def extract_vietnamese_paragraphs(raw_text: str) -> List[str]:
+    """Normalize raw transcript lines into clean prose paragraphs preserving 100% of text."""
+    return [entry["text"] for entry in extract_vietnamese_paragraph_entries(raw_text)]
 
 
 def _pack_units(units: List[str], max_chars: int) -> List[str]:

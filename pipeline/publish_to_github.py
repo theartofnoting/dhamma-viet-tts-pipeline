@@ -12,10 +12,16 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from .common import assert_zero_gmail_leak, discover_talk_transcript, load_config, resolve_content_repo
-from .qa_audio import audit_mp3_deliverable
+from .common import (
+    assert_zero_gmail_leak,
+    discover_talk_transcript,
+    extract_vietnamese_paragraphs,
+    load_config,
+    resolve_content_repo,
+)
+from .qa_audio import audit_mp3_deliverable, is_subset_sidecar, load_audio_sidecar
 
 MB = 1024 * 1024
 
@@ -41,7 +47,10 @@ def verify_drive_stream_url(url: str, timeout: int = 20) -> int:
             status = int(resp.status)
     except urllib.error.HTTPError as exc:
         if exc.code == 405:
-            req_get = urllib.request.Request(url, headers={"Range": "bytes=0-1024", "User-Agent": "dhamma-viet-tts-pipeline/1.0"})
+            req_get = urllib.request.Request(
+                url,
+                headers={"Range": "bytes=0-1024", "User-Agent": "dhamma-viet-tts-pipeline/1.0"},
+            )
             with urllib.request.urlopen(req_get, timeout=timeout) as resp2:
                 status = int(resp2.status)
         else:
@@ -93,15 +102,86 @@ def update_pipeline_state(
     return state_file
 
 
+def _git_current_branch(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _ensure_on_base_branch(content_repo: Path, base_branch: str) -> None:
+    """Switch content_repo cleanly back to base_branch before staging/creating a talk PR branch."""
+    if _git_current_branch(content_repo) != base_branch:
+        subprocess.run(["git", "-C", str(content_repo), "checkout", base_branch], check=True)
+
+
+def _validate_sidecar_for_publish(
+    sidecar: Optional[Dict[str, Any]],
+    txt_path: Path,
+    allow_subset: bool,
+) -> None:
+    """Block subset/sample audio and incomplete paragraph/chunk outputs from production publish."""
+    if sidecar is None:
+        return
+    if is_subset_sidecar(sidecar) and not allow_subset:
+        raise RuntimeError(
+            "Refusing to publish subset/sample audio (--segments or --max-segments) to production. "
+            "Synthesize the full talk or pass --allow-subset explicitly."
+        )
+    if allow_subset:
+        return
+
+    source_para_count = len(extract_vietnamese_paragraphs(txt_path.read_text(encoding="utf-8")))
+    assembled_paras = sidecar.get("assembledParagraphs")
+    if assembled_paras is not None and int(assembled_paras) != source_para_count:
+        raise RuntimeError(
+            f"Refusing to publish incomplete audio: assembled {assembled_paras} paragraphs != "
+            f"{source_para_count} paragraphs in {txt_path.name}."
+        )
+    segments = sidecar.get("segments")
+    if isinstance(segments, list) and len(segments) != source_para_count:
+        raise RuntimeError(
+            f"Refusing to publish incomplete timestamps map: {len(segments)} segments != "
+            f"{source_para_count} paragraphs in {txt_path.name}."
+        )
+    assembled_chunks = sidecar.get("assembledChunks")
+    total_chunks = sidecar.get("totalChunks")
+    if assembled_chunks is not None and total_chunks is not None:
+        if int(assembled_chunks) != int(total_chunks) or int(total_chunks) <= 0:
+            raise RuntimeError(
+                f"Refusing to publish incomplete audio chunks: {assembled_chunks}/{total_chunks}."
+            )
+
+
+def _copy_timestamps_sidecar(
+    sidecar_path: Optional[Path],
+    txt_path: Path,
+    stem: str,
+) -> Optional[Path]:
+    """Copy <stem>_viet.timestamps.json alongside <stem>_viet.txt in dhamma_content."""
+    if sidecar_path is None or not sidecar_path.is_file():
+        return None
+    raw = sidecar_path.read_text(encoding="utf-8")
+    assert_zero_gmail_leak(raw, label=str(sidecar_path))
+    dest = txt_path.parent / f"{stem}_viet.timestamps.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(raw, encoding="utf-8")
+    return dest
+
+
 def publish_audio(
     content_repo: Path,
     talk_id: str,
     mp3_path: Path,
     mode: str,
     drive_file_id: Optional[str] = None,
+    timestamps_path: Optional[Path] = None,
     skip_qa: bool = False,
     skip_url_check: bool = False,
     allow_large_repo_file: bool = False,
+    allow_subset: bool = False,
     create_pr: bool = False,
     base_branch: str = "main",
 ) -> Dict[str, Any]:
@@ -111,11 +191,23 @@ def publish_audio(
     lineage_name = str(cfg.get("lineage_name", series_folder))
     sayadaw_name = str(cfg.get("sayadaw_name", series_folder))
 
+    if create_pr:
+        _ensure_on_base_branch(content_repo, base_branch)
+
     txt_path = discover_talk_transcript(content_repo, talk_id, series_folder=series_folder)
     stem = txt_path.name[: -len("_viet.txt")]
 
+    sidecar_path, sidecar = load_audio_sidecar(mp3_path, timestamps_path=timestamps_path)
+    _validate_sidecar_for_publish(sidecar, txt_path=txt_path, allow_subset=allow_subset)
+
     if not skip_qa:
-        qa_report = audit_mp3_deliverable(mp3_path, text_path=txt_path, qa_cfg=cfg["qa"])
+        qa_report = audit_mp3_deliverable(
+            mp3_path,
+            text_path=txt_path,
+            qa_cfg=cfg["qa"],
+            timestamps_path=sidecar_path,
+            allow_subset=allow_subset,
+        )
         if not qa_report["passed"]:
             raise RuntimeError(f"Audio QA failed for {mp3_path}: {qa_report['issues']}")
 
@@ -125,6 +217,7 @@ def publish_audio(
     )
     mp3_size = mp3_path.stat().st_size
     mp3_mb = mp3_size / MB
+    changed_paths: List[Path] = []
 
     if mode == "drive":
         if not drive_file_id:
@@ -147,25 +240,36 @@ def publish_audio(
         archive_text = json.dumps(archive, ensure_ascii=False, indent=2) + "\n"
         assert_zero_gmail_leak(archive_text, label=str(archive_path))
         archive_path.write_text(archive_text, encoding="utf-8")
+        changed_paths.append(archive_path)
 
         removed_temp_sample = False
         if repo_audio_dest.is_file():
             # catalog.ts prioritizes repo audio files over externalAudioUrls, so remove stale local sample
             repo_audio_dest.unlink()
             removed_temp_sample = True
+            changed_paths.append(repo_audio_dest)
 
-        update_pipeline_state(
+        timestamps_dest = _copy_timestamps_sidecar(sidecar_path, txt_path=txt_path, stem=stem)
+        if timestamps_dest is not None:
+            changed_paths.append(timestamps_dest)
+
+        state_file = update_pipeline_state(
             content_repo,
             talk_id,
             f"Published full Vietnamese audio via Google Drive externalAudioUrls.viet ({mp3_mb:.2f} MB, CIT v3turbo fp32 Thái Sơn).",
         )
-        publish_detail = {
+        if state_file is not None:
+            changed_paths.append(state_file)
+
+        publish_detail: Dict[str, Any] = {
             "mode": "drive",
             "talk_id": talk_id,
             "drive_file_id": clean_id,
             "external_audio_url": stream_url,
             "removed_temp_sample": removed_temp_sample,
         }
+        if timestamps_dest is not None:
+            publish_detail["timestamps_repo_path"] = str(timestamps_dest.relative_to(content_repo))
     elif mode == "repo":
         max_repo_mb = float(pub_cfg.get("repo_max_mp3_mb", 5.0))
         if mp3_mb > max_repo_mb and not allow_large_repo_file:
@@ -176,7 +280,8 @@ def publish_audio(
         assets_dir = content_repo / "public" / "assets"
         current_bytes = measure_dir_bytes(assets_dir)
         existing_bytes = repo_audio_dest.stat().st_size if repo_audio_dest.is_file() else 0
-        projected_mb = (current_bytes - existing_bytes + mp3_size) / MB
+        sidecar_bytes = sidecar_path.stat().st_size if sidecar_path is not None and sidecar_path.is_file() else 0
+        projected_mb = (current_bytes - existing_bytes + mp3_size + sidecar_bytes) / MB
         warn_mb = float(pub_cfg.get("storage_warn_mb", 750.0))
         if projected_mb >= warn_mb:
             raise RuntimeError(
@@ -185,22 +290,39 @@ def publish_audio(
             )
         repo_audio_dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(mp3_path, repo_audio_dest)
-        update_pipeline_state(
+        changed_paths.append(repo_audio_dest)
+
+        timestamps_dest = _copy_timestamps_sidecar(sidecar_path, txt_path=txt_path, stem=stem)
+        if timestamps_dest is not None:
+            changed_paths.append(timestamps_dest)
+
+        state_file = update_pipeline_state(
             content_repo,
             talk_id,
             f"Published Vietnamese audio into repository 1_viet/ ({mp3_mb:.2f} MB, CIT v3turbo fp32 Thái Sơn).",
         )
+        if state_file is not None:
+            changed_paths.append(state_file)
+
         publish_detail = {
             "mode": "repo",
             "talk_id": talk_id,
             "repo_path": str(repo_audio_dest.relative_to(content_repo)),
             "projected_assets_mb": round(projected_mb, 2),
         }
+        if timestamps_dest is not None:
+            publish_detail["timestamps_repo_path"] = str(timestamps_dest.relative_to(content_repo))
     else:
         raise ValueError(f"Unsupported publish mode '{mode}'")
 
     if create_pr:
-        pr_url = _commit_push_and_open_pr(content_repo, talk_id, publish_detail, base_branch=base_branch)
+        pr_url = _commit_push_and_open_pr(
+            content_repo,
+            talk_id,
+            publish_detail,
+            base_branch=base_branch,
+            changed_paths=changed_paths,
+        )
         publish_detail["pr_url"] = pr_url
 
     return publish_detail
@@ -225,59 +347,107 @@ def _open_pr_with_rest_api(target_repo: str, title: str, body: str, head: str, b
         return str(data["html_url"])
 
 
+def _git_is_tracked(repo: Path, rel_path: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "--error-unmatch", "--", rel_path],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
 def _commit_push_and_open_pr(
     content_repo: Path,
     talk_id: str,
     detail: Dict[str, Any],
     base_branch: str = "main",
+    changed_paths: Optional[List[Path]] = None,
 ) -> str:
     branch_name = f"feat/viet-tts-{talk_id.replace('.', '-')}"
-    subprocess.run(["git", "-C", str(content_repo), "checkout", "-B", branch_name], check=True)
-    subprocess.run(["git", "-C", str(content_repo), "add", "-A"], check=True)
-    msg = f"feat(audio): publish Vietnamese TTS for talk {talk_id} ({detail['mode']})"
-    assert_zero_gmail_leak(msg, label="commit message")
-    subprocess.run(["git", "-C", str(content_repo), "commit", "-m", msg], check=True)
+    _ensure_on_base_branch(content_repo, base_branch)
+    subprocess.run(
+        ["git", "-C", str(content_repo), "checkout", "-B", branch_name, base_branch],
+        check=True,
+    )
+    try:
+        if changed_paths:
+            rel_paths: List[str] = []
+            seen = set()
+            resolved_repo = content_repo.resolve()
+            for p in changed_paths:
+                resolved_p = p.resolve()
+                rel = str(resolved_p.relative_to(resolved_repo))
+                if rel in seen:
+                    continue
+                if resolved_p.exists() or _git_is_tracked(content_repo, rel):
+                    seen.add(rel)
+                    rel_paths.append(rel)
+            if rel_paths:
+                subprocess.run(
+                    ["git", "-C", str(content_repo), "add", "-A", "--", *rel_paths],
+                    check=True,
+                )
+        else:
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(content_repo),
+                    "add",
+                    "-A",
+                    "--",
+                    ".",
+                    ":!training/pali_viet_tts_dictionary.csv",
+                ],
+                check=True,
+            )
 
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if token:
-        origin_url = subprocess.run(
-            ["git", "-C", str(content_repo), "remote", "get-url", "origin"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        if origin_url.startswith("https://github.com/"):
-            auth_url = origin_url.replace("https://github.com/", f"https://x-access-token:{token}@github.com/")
-            subprocess.run(["git", "-C", str(content_repo), "push", "-u", auth_url, f"HEAD:{branch_name}"], check=True)
+        msg = f"feat(audio): publish Vietnamese TTS for talk {talk_id} ({detail['mode']})"
+        assert_zero_gmail_leak(msg, label="commit message")
+        subprocess.run(["git", "-C", str(content_repo), "commit", "-m", msg], check=True)
+
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if token:
+            origin_url = subprocess.run(
+                ["git", "-C", str(content_repo), "remote", "get-url", "origin"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            if origin_url.startswith("https://github.com/"):
+                auth_url = origin_url.replace("https://github.com/", f"https://x-access-token:{token}@github.com/")
+                subprocess.run(["git", "-C", str(content_repo), "push", "-u", auth_url, f"HEAD:{branch_name}"], check=True)
+            else:
+                subprocess.run(["git", "-C", str(content_repo), "push", "-u", "origin", branch_name], check=True)
         else:
             subprocess.run(["git", "-C", str(content_repo), "push", "-u", "origin", branch_name], check=True)
-    else:
-        subprocess.run(["git", "-C", str(content_repo), "push", "-u", "origin", branch_name], check=True)
 
-    title = f"feat(audio): publish Vietnamese TTS for talk {talk_id}"
-    body = (
-        f"Automated Vietnamese Dhamma TTS release via `dhamma-viet-tts-pipeline`.\n\n"
-        f"- Talk: `{talk_id}`\n"
-        f"- Mode: `{detail['mode']}`\n"
-        f"- Details: `{json.dumps(detail, ensure_ascii=False)}`\n"
-    )
-    assert_zero_gmail_leak(body, label="PR description")
-
-    gh_bin = shutil.which("gh")
-    if gh_bin and not token:
-        proc = subprocess.run(
-            [gh_bin, "pr", "create", "--base", base_branch, "--head", branch_name, "--title", title, "--body", body],
-            cwd=str(content_repo),
-            capture_output=True,
-            text=True,
-            check=True,
+        title = f"feat(audio): publish Vietnamese TTS for talk {talk_id}"
+        body = (
+            f"Automated Vietnamese Dhamma TTS release via `dhamma-viet-tts-pipeline`.\n\n"
+            f"- Talk: `{talk_id}`\n"
+            f"- Mode: `{detail['mode']}`\n"
+            f"- Details: `{json.dumps(detail, ensure_ascii=False)}`\n"
         )
-        return proc.stdout.strip().splitlines()[-1]
+        assert_zero_gmail_leak(body, label="PR description")
 
-    target_repo = str(load_config().get("target_repo", "theartofnoting/dhamma_content"))
-    if token:
-        return _open_pr_with_rest_api(target_repo, title, body, branch_name, base_branch, token)
-    raise RuntimeError("Neither GITHUB_TOKEN nor authenticated `gh` CLI is available to open a Pull Request.")
+        gh_bin = shutil.which("gh")
+        if gh_bin and not token:
+            proc = subprocess.run(
+                [gh_bin, "pr", "create", "--base", base_branch, "--head", branch_name, "--title", title, "--body", body],
+                cwd=str(content_repo),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return proc.stdout.strip().splitlines()[-1]
+
+        target_repo = str(load_config().get("target_repo", "theartofnoting/dhamma_content"))
+        if token:
+            return _open_pr_with_rest_api(target_repo, title, body, branch_name, base_branch, token)
+        raise RuntimeError("Neither GITHUB_TOKEN nor authenticated `gh` CLI is available to open a Pull Request.")
+    finally:
+        subprocess.run(["git", "-C", str(content_repo), "checkout", base_branch], check=True)
 
 
 def main() -> int:
@@ -285,11 +455,17 @@ def main() -> int:
     parser.add_argument("--content-repo", default=None, help="Path to theartofnoting/dhamma_content")
     parser.add_argument("--talk", required=True, help="Talk ID (e.g. 1.001, 1.004)")
     parser.add_argument("--mp3", required=True, help="Path to QA-verified Vietnamese MP3")
+    parser.add_argument("--timestamps", default=None, help="Optional path to <stem>_viet.timestamps.json sidecar")
     parser.add_argument("--mode", choices=["drive", "repo"], required=True)
     parser.add_argument("--drive-file-id", default=None, help="Google Drive file ID or sharing URL (for --mode drive)")
     parser.add_argument("--skip-qa", action="store_true")
     parser.add_argument("--skip-url-check", action="store_true")
     parser.add_argument("--allow-large-repo-file", action="store_true")
+    parser.add_argument(
+        "--allow-subset",
+        action="store_true",
+        help="Explicitly allow publishing a subset/sample MP3 created with --segments or --max-segments",
+    )
     parser.add_argument("--create-pr", action="store_true")
     parser.add_argument("--base-branch", default="main")
     args = parser.parse_args()
@@ -300,9 +476,11 @@ def main() -> int:
         mp3_path=Path(args.mp3).resolve(),
         mode=args.mode,
         drive_file_id=args.drive_file_id,
+        timestamps_path=Path(args.timestamps).resolve() if args.timestamps else None,
         skip_qa=args.skip_qa,
         skip_url_check=args.skip_url_check,
         allow_large_repo_file=args.allow_large_repo_file,
+        allow_subset=args.allow_subset,
         create_pr=args.create_pr,
         base_branch=args.base_branch,
     )

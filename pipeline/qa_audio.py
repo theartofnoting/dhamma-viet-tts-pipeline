@@ -8,9 +8,51 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from .common import extract_vietnamese_paragraphs, load_config
+from .common import (
+    extract_vietnamese_paragraphs,
+    load_config,
+    meta_path_for_mp3,
+    timestamps_path_for_mp3,
+)
+
+
+def load_audio_sidecar(
+    mp3_path: Path,
+    timestamps_path: Optional[Path] = None,
+) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
+    """Load <stem>_viet.timestamps.json (or fallback .meta.json) if present and valid JSON."""
+    candidates: List[Path] = []
+    if timestamps_path is not None:
+        candidates.append(timestamps_path)
+    candidates.extend([timestamps_path_for_mp3(mp3_path), meta_path_for_mp3(mp3_path)])
+
+    seen = set()
+    for path in candidates:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if not resolved.is_file():
+            continue
+        try:
+            data = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            return resolved, data
+    return None, None
+
+
+def is_subset_sidecar(sidecar: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(sidecar, dict):
+        return False
+    return bool(
+        sidecar.get("isSubset")
+        or sidecar.get("segmentsSpec") is not None
+        or sidecar.get("maxSegments") is not None
+    )
 
 
 def probe_audio(mp3_path: Path) -> Dict[str, Any]:
@@ -120,6 +162,8 @@ def audit_mp3_deliverable(
     text_path: Optional[Path] = None,
     extract_clips_dir: Optional[Path] = None,
     qa_cfg: Optional[Dict[str, Any]] = None,
+    timestamps_path: Optional[Path] = None,
+    allow_subset: bool = False,
 ) -> Dict[str, Any]:
     cfg = qa_cfg or load_config().get("qa", {})
     if not mp3_path.is_file() or mp3_path.stat().st_size == 0:
@@ -147,26 +191,86 @@ def audit_mp3_deliverable(
     if vol["max_volume_db"] > 0.5:
         issues.append(f"Peak clipping detected ({vol['max_volume_db']:.1f} dB > 0.5 dB)")
 
+    sidecar_path, sidecar = load_audio_sidecar(mp3_path, timestamps_path=timestamps_path)
+    sidecar_is_subset = is_subset_sidecar(sidecar)
+    if sidecar is not None:
+        if sidecar_is_subset and not allow_subset:
+            issues.append(
+                "Audio was synthesized as a subset/sample (--segments or --max-segments); full talk required."
+            )
+        assembled_chunks = sidecar.get("assembledChunks")
+        total_chunks = sidecar.get("totalChunks")
+        if assembled_chunks is not None and total_chunks is not None:
+            if int(assembled_chunks) != int(total_chunks) or int(total_chunks) <= 0:
+                issues.append(
+                    f"Incomplete chunk assembly: {assembled_chunks}/{total_chunks} chunks"
+                )
+        assembled_paras = sidecar.get("assembledParagraphs")
+        expected_paras = sidecar.get("expectedParagraphs")
+        if assembled_paras is not None and expected_paras is not None:
+            if int(assembled_paras) != int(expected_paras) or int(expected_paras) <= 0:
+                issues.append(
+                    f"Incomplete paragraph assembly: {assembled_paras}/{expected_paras} paragraphs"
+                )
+        if sidecar.get("durationSec") is not None:
+            sidecar_dur = float(sidecar["durationSec"])
+            tol = max(2.0, 0.03 * max(sidecar_dur, 1.0))
+            if abs(meta["duration_sec"] - sidecar_dur) > tol:
+                issues.append(
+                    f"MP3 duration ({meta['duration_sec']:.2f}s) mismatches timestamps sidecar ({sidecar_dur:.2f}s)"
+                )
+
+    min_chars = int(cfg.get("min_chars_for_truncation_check", 25))
+    min_sec_per_char = float(cfg.get("min_sec_per_char", 0.048))
+    max_sec_per_char = float(cfg.get("max_sec_per_char", 0.25))
+
     text_stats: Optional[Dict[str, Any]] = None
     if text_path is not None and text_path.is_file():
         paras = extract_vietnamese_paragraphs(text_path.read_text(encoding="utf-8"))
-        char_count = sum(len(p) for p in paras)
+        source_para_count = len(paras)
         dur = meta["duration_sec"]
+
+        if allow_subset and sidecar is not None and isinstance(sidecar.get("segments"), list):
+            char_count = sum(int(seg.get("charCount") or 0) for seg in sidecar["segments"])
+            checked_para_count = len(sidecar["segments"])
+        else:
+            char_count = sum(len(p) for p in paras)
+            checked_para_count = source_para_count
+
         chars_per_sec = char_count / dur if dur > 0 else 0.0
         text_stats = {
-            "paragraphs": len(paras),
+            "paragraphs": source_para_count,
+            "checked_paragraphs": checked_para_count,
             "chars": char_count,
             "chars_per_sec": round(chars_per_sec, 2),
         }
-        if char_count >= 500 and dur < char_count * float(cfg.get("min_sec_per_char", 0.022)):
+        if char_count >= min_chars and dur < char_count * min_sec_per_char:
             issues.append(
-                f"Suspected truncation: {dur:.1f}s is too short for {char_count} spoken chars"
+                f"Suspected truncation: {dur:.1f}s is too short for {char_count} spoken chars "
+                f"(min {char_count * min_sec_per_char:.1f}s at {min_sec_per_char:.3f}s/char)"
             )
-        max_allowed = max(30.0, char_count * float(cfg.get("max_sec_per_char", 0.25)) + 20.0)
+        max_allowed = max(30.0, char_count * max_sec_per_char + 20.0)
         if dur > max_allowed:
             issues.append(
                 f"Suspected runaway/looping: {dur:.1f}s exceeds max {max_allowed:.1f}s for {char_count} chars"
             )
+
+        if sidecar is not None and not allow_subset:
+            assembled_paras = sidecar.get("assembledParagraphs")
+            if assembled_paras is not None and int(assembled_paras) != source_para_count:
+                issues.append(
+                    f"Paragraph coverage mismatch: assembled {assembled_paras} != transcript {source_para_count} (100% required)"
+                )
+            segments = sidecar.get("segments")
+            if isinstance(segments, list) and len(segments) != source_para_count:
+                issues.append(
+                    f"Timestamp segment count mismatch: {len(segments)} != transcript {source_para_count} (100% required)"
+                )
+            total_source = sidecar.get("totalSourceParagraphs")
+            if total_source is not None and int(total_source) != source_para_count:
+                issues.append(
+                    f"Transcript paragraph count drifted since synthesis: sidecar={total_source} vs current={source_para_count}"
+                )
 
     clips: List[str] = []
     if extract_clips_dir is not None:
@@ -178,6 +282,19 @@ def audit_mp3_deliverable(
         )
         clips = [str(p) for p in clip_paths]
 
+    sidecar_summary: Optional[Dict[str, Any]] = None
+    if sidecar is not None and sidecar_path is not None:
+        sidecar_summary = {
+            "path": str(sidecar_path),
+            "contentHash": sidecar.get("contentHash"),
+            "isSubset": sidecar_is_subset,
+            "assembledParagraphs": sidecar.get("assembledParagraphs"),
+            "totalSourceParagraphs": sidecar.get("totalSourceParagraphs"),
+            "assembledChunks": sidecar.get("assembledChunks"),
+            "totalChunks": sidecar.get("totalChunks"),
+            "durationSec": sidecar.get("durationSec"),
+        }
+
     return {
         "file": str(mp3_path),
         "passed": len(issues) == 0,
@@ -185,6 +302,7 @@ def audit_mp3_deliverable(
         "audio": meta,
         "loudness": vol,
         "text": text_stats,
+        "sidecar": sidecar_summary,
         "spot_check_clips": clips,
     }
 
@@ -193,13 +311,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Audit synthesized Vietnamese MP3 deliverable.")
     parser.add_argument("mp3", help="Path to MP3 file to inspect")
     parser.add_argument("--text", default=None, help="Optional corresponding *_viet.txt transcript")
+    parser.add_argument("--timestamps", default=None, help="Optional corresponding *_viet.timestamps.json sidecar")
     parser.add_argument("--extract-clips", default=None, help="Optional dir for 30s start/middle/end clips")
+    parser.add_argument("--allow-subset", action="store_true", help="Allow subset/sample MP3 during QA")
     args = parser.parse_args()
 
     result = audit_mp3_deliverable(
         Path(args.mp3).resolve(),
         text_path=Path(args.text).resolve() if args.text else None,
         extract_clips_dir=Path(args.extract_clips).resolve() if args.extract_clips else None,
+        timestamps_path=Path(args.timestamps).resolve() if args.timestamps else None,
+        allow_subset=args.allow_subset,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["passed"] else 1

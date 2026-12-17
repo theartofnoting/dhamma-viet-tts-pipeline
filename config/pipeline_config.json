@@ -28,8 +28,8 @@
     "silence_block_amp": 0.0036,
     "max_sec_per_char": 0.25,
     "max_sec_grace": 10.0,
-    "min_chars_for_truncation_check": 60,
-    "min_sec_per_char": 0.022,
+    "min_chars_for_truncation_check": 25,
+    "min_sec_per_char": 0.048,
     "expected_mean_volume_min_db": -24.0,
     "expected_mean_volume_max_db": -12.0,
     "spot_check_clip_sec": 30
