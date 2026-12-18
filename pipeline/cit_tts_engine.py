@@ -107,7 +107,7 @@ def _read_wav(path: Path) -> Tuple[Any, int]:
 def _write_wav_pcm16(path: Path, wav: Any, sr: int) -> None:
     sf = _try_import_soundfile()
     if sf is not None:
-        sf.write(str(path), wav, sr, subtype="PCM_16")
+        sf.write(str(path), wav, sr, format="WAV", subtype="PCM_16")
         return
     arr = _to_float32_1d(wav)
     clamped = [max(-32768, min(32767, int(round(s * 32767.0)))) for s in arr]
