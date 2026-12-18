@@ -76,9 +76,11 @@ CURATED: List[Tuple[str, str, bool]] = [
     ("Tūmaung", "Tu mong", False),
     ("Yeikthā", "Dêch tha", False),
     ("Yeiktha", "Dêch tha", False),
-    ("Sayadawgyi", "Sa ya đo chi", False),
-    ("Sayadawkyi", "Sa ya đo ki", False),
-    ("Sayadaw", "Sa ya đo", False),
+    ("Sayadawgyi", "Sa da đo chi", False),
+    ("Sayadawkyi", "Sa da đo ki", False),
+    ("Sayadaw", "Sa da đo", False),
+    ("Sayādaw", "Sa da đo", False),
+    ("Saya-daw", "Sa da đo", False),
     ("Lemyethna", "Lê miết na", False),
     ("Hinthada", "Hin tha đa", False),
     ("Meiktila", "Mếch ti la", False),
@@ -620,6 +622,20 @@ def build_dictionary(content_repo: pathlib.Path, output_csv: pathlib.Path) -> Tu
 
     for w, r, mc in CURATED:
         add_entry(w, r, mc)
+
+    content_csv = content_repo / "training" / "pali_viet_tts_dictionary.csv"
+    if content_csv.is_file():
+        with content_csv.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            for row in reader:
+                w = (row.get("Từ gốc") or "").strip()
+                r = (row.get("Cách đọc") or "").strip()
+                raw_case = (row.get("Phân biệt hoa thường") or "không").strip().lower()
+                if not w or not r:
+                    continue
+                if len(w) > MAX_WORD_LEN or len(r) > MAX_READING_LEN:
+                    continue
+                add_entry(w, r, raw_case in ("có", "co", "true", "1", "yes"))
 
     for sp in sorted(subparts):
         if sp in seen_folded or any(x.lower() == sp for x in seen_exact):

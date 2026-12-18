@@ -69,11 +69,37 @@ def discover_talk_transcript(content_repo: Path, talk_id: str, series_folder: st
     return candidates[0]
 
 
-def discover_pending_talks(content_repo: Path) -> List[str]:
-    pending: List[str] = []
+def _parse_talk_sort_key(talk_id: str) -> tuple[int, int]:
+    if "." in talk_id:
+        left, right = talk_id.split(".", 1)
+        if left.isdigit() and right.isdigit():
+            return int(left), int(right)
+    if talk_id.isdigit():
+        return 3, int(talk_id)
+    return 999, 999999
+
+
+def discover_pending_talks(
+    content_repo: Path,
+    series_folder: str = "Aung Thu Kha",
+    sort_order: str = "series_order",
+) -> List[str]:
+    """Scan all *_viet.txt transcripts (Folders 01, 02, 04, etc.) and return talks missing Vietnamese audio."""
+    text_dir = content_repo / "public" / "assets" / "discourses" / "text" / series_folder
+    if not text_dir.is_dir():
+        return []
+
+    archive_meta: Dict[str, Any] = {}
+    archive_path = content_repo / "public" / "content" / "archive.json"
+    if archive_path.is_file():
+        archive_data = json.loads(archive_path.read_text(encoding="utf-8"))
+        archive_meta = archive_data.get("discourseMeta") or {}
+
+    explicit_state_flags: Dict[str, bool] = {}
     state_files = [
         (content_repo / "training" / "drive_pipeline_state.json", "1"),
         (content_repo / "training" / "drive_folder_02_state.json", "2"),
+        (content_repo / "training" / "drive_folder_04_state.json", "4"),
     ]
     for state_path, default_prefix in state_files:
         if not state_path.is_file():
@@ -81,15 +107,60 @@ def discover_pending_talks(content_repo: Path) -> List[str]:
         data = json.loads(state_path.read_text(encoding="utf-8"))
         folder_code = str(data.get("folderCode") or default_prefix).lstrip("0") or default_prefix
         talks = data.get("talks") or {}
-        for _, entry in sorted(talks.items(), key=lambda kv: str(kv[0])):
+        for _, entry in talks.items():
+            if not isinstance(entry, dict):
+                continue
+            num = str(entry.get("number") or "").strip()
+            if not num:
+                continue
+            tid = f"{folder_code}.{num}" if "." not in num else num
             stages = entry.get("stages") or {}
-            if stages.get("vietTxt") and not stages.get("vietAudio"):
-                num = str(entry.get("number") or "").strip()
-                if not num:
-                    continue
-                talk_id = f"{folder_code}.{num}" if "." not in num else num
-                pending.append(talk_id)
-    return pending
+            if "vietAudio" in stages:
+                explicit_state_flags[tid] = bool(stages.get("vietAudio"))
+
+    audio_root = content_repo / "public" / "assets" / "discourses" / "audio" / series_folder
+    candidates: List[tuple[str, int]] = []
+    for txt_path in sorted(text_dir.glob("*_viet.txt")):
+        stem = txt_path.name[: -len("_viet.txt")]
+        m = re.match(r"^(\d+\.\d{3}|\d{3})_", txt_path.name)
+        if not m:
+            continue
+        talk_id = m.group(1)
+        series_prefix = talk_id.split(".", 1)[0] if "." in talk_id else "3"
+
+        ext_viet = ""
+        for meta_key in (
+            f"{series_folder}::{series_folder}::{talk_id}",
+            f"{series_folder}::Ven. Thantitharra::{talk_id}",
+        ):
+            meta_entry = archive_meta.get(meta_key)
+            if isinstance(meta_entry, dict):
+                ext_urls = meta_entry.get("externalAudioUrls") or {}
+                if isinstance(ext_urls, dict) and isinstance(ext_urls.get("viet"), str):
+                    ext_viet = ext_urls["viet"].strip()
+                    if ext_viet:
+                        break
+
+        if ext_viet.startswith("https://"):
+            continue
+
+        local_audio_dir = audio_root / f"{series_prefix}_viet"
+        has_local_audio = any(
+            (local_audio_dir / f"{stem}_viet.{ext}").is_file()
+            and (local_audio_dir / f"{stem}_viet.{ext}").stat().st_size > 10_000
+            for ext in ("mp3", "wav")
+        )
+        # If state explicitly marks vietAudio=False, any local file is a temporary sample
+        if has_local_audio and explicit_state_flags.get(talk_id) is not False:
+            continue
+
+        candidates.append((talk_id, txt_path.stat().st_size))
+
+    if sort_order == "shortest_first":
+        candidates.sort(key=lambda item: (item[1], *_parse_talk_sort_key(item[0])))
+    else:
+        candidates.sort(key=lambda item: _parse_talk_sort_key(item[0]))
+    return [tid for tid, _ in candidates]
 
 
 def unwrap_editorial_brackets(line: str) -> str:
@@ -102,6 +173,55 @@ def unwrap_editorial_brackets(line: str) -> str:
         return inner
 
     return re.sub(r"\[([^\]]+)\]", _repl, line)
+
+
+VIET_DIGITS: Dict[str, str] = {
+    "0": "không",
+    "1": "một",
+    "2": "hai",
+    "3": "ba",
+    "4": "bốn",
+    "5": "năm",
+    "6": "sáu",
+    "7": "bảy",
+    "8": "tám",
+    "9": "chín",
+}
+
+TALK_NUMBER_PREFIXED_RE = re.compile(
+    r"(\b(?:Số|Bài|Mã|Mục)\s+)(\d{1,2})\.\s?(\d{3})(?!\d)",
+    re.IGNORECASE,
+)
+TALK_NUMBER_TITLE_HEAD_RE = re.compile(
+    r"^(\(?)(\d{1,2})\.\s?(\d{3})(\)?)(?=[.\s:\-–]|$)"
+)
+
+
+def speak_talk_code(series_str: str, item_str: str) -> str:
+    """Convert dotted talk ID like ('1', '004') -> 'một chấm không không bốn'."""
+    series_num = int(series_str)
+    if series_num == 10:
+        series_spoken = "mười"
+    elif 0 <= series_num <= 9:
+        series_spoken = VIET_DIGITS[str(series_num)]
+    else:
+        series_spoken = " ".join(VIET_DIGITS[d] for d in str(series_num))
+    item_spoken = " ".join(VIET_DIGITS[d] for d in item_str)
+    return f"{series_spoken} chấm {item_spoken}"
+
+
+def normalize_talk_numbers_for_tts(line: str, is_title_line: bool = False) -> str:
+    """Convert talk identifiers like 'Số 1.001' / '1.004' so TTS never reads them as thousands."""
+    normalized = TALK_NUMBER_PREFIXED_RE.sub(
+        lambda m: f"{m.group(1)}{speak_talk_code(m.group(2), m.group(3))}",
+        line,
+    )
+    if is_title_line:
+        normalized = TALK_NUMBER_TITLE_HEAD_RE.sub(
+            lambda m: f"{m.group(1)}{speak_talk_code(m.group(2), m.group(3))}{m.group(4)}",
+            normalized,
+        )
+    return normalized
 
 
 TIMESTAMP_PREFIX_RE = re.compile(
@@ -151,6 +271,7 @@ def extract_vietnamese_paragraph_entries(raw_text: str) -> List[Dict[str, Any]]:
 
         if not line:
             continue
+        line = normalize_talk_numbers_for_tts(line, is_title_line=(len(entries) == 0))
         line = re.sub(r"\*+([^*\n]+)\*+", r"\1", line)
         line = unwrap_editorial_brackets(line)
         line = re.sub(r"\s*[—–]\s*", ", ", line)

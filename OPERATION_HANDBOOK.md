@@ -111,10 +111,13 @@ Script cài đặt sẽ tự tạo `.venv/`, clone `Cuongyd196/cit-voice-studio`
 
 Notebook chuẩn nằm sẵn tại [`colab/Dhamma_Viet_TTS_Colab.ipynb`](colab/Dhamma_Viet_TTS_Colab.ipynb). Dưới đây là lời giải chi tiết cho 4 câu hỏi kiến trúc của Phase 2:
 
-### 3.1 Bước 1 — Loop tuần tự lấy file text từ `dhamma_content`
-- Cell 3 clone `theartofnoting/dhamma_content` (hoặc `git pull` mới nhất) và đọc danh sách bài từ `public/assets/discourses/text/Aung Thu Kha/*_viet.txt` kết hợp `training/drive_pipeline_state.json` / `training/drive_folder_02_state.json`.
-- Nếu `TARGET_TALKS = "pending"`, pipeline tự lọc các bài có `vietTxt == true` nhưng `vietAudio == false` (hoặc truyền danh sách cụ thể như `"1.001,1.002,1.003"`).
-- Trước khi vào vòng lặp tổng hợp, Cell 5 chạy **cổng đồng bộ từ điển + `validate_only`** cho cả danh sách: nếu bài nào sót từ Pāli có dấu chưa được ánh xạ hoặc sinh thẻ `<en>` trong `sea-g2p`, Colab **dừng ngay** để bạn bổ sung từ điển thay vì tốn GPU chạy ra file sai phát âm.
+### 3.1 Bước 1 — Loop tuần tự toàn bộ bài chưa có tiếng Việt (`pending`: Folder 01, 02, 04) & Soi từ đọc sai
+- Cell 2 clone `theartofnoting/dhamma_content` (hoặc `git pull` mới nhất) và `discover_pending_talks()` quét **toàn bộ `*_viet.txt`** trong `public/assets/discourses/text/Aung Thu Kha/` kết hợp `public/content/archive.json` và các file `training/drive_*_state.json`.
+- Nếu `TARGET_TALKS = "pending"`, pipeline tự gom tất cả bài chưa có audio tiếng Việt (thuộc Folder 01, 02, 04), hỗ trợ sắp xếp `shortest_first` (ngắn làm trước) hoặc `series_order`.
+- **Hướng dẫn tự kiểm tra từ đọc sai (Cell 4 — chạy trước khi tốn thời gian GPU):**
+  1. Cell 4 chạy `audit_pronunciation_paragraphs` cho từng bài, tự chuẩn hóa mã bài (`Số 1.001` → `Số một chấm không không một`, tránh bị đọc thành *"một ngàn không trăm lẻ một"*) và in sẵn **tiêu đề đã chuẩn hóa** của 5 bài đầu để mắt thường kiểm tra ngay.
+  2. Chặn ngay nếu còn `leftover_pali > 0` hoặc `unconverted_talk_numbers` (số `X.YYY` chưa được chuyển sang đọc từng chữ số).
+  3. Liệt kê toàn bộ thẻ `<en>...</en>` từ `sea-g2p` và các âm tiết nghi ngờ đọc sai (`Sayadaw` thô hoặc âm tiết không thuần Việt như `ya` thay cho `da`). Khi thấy từ lạ đọc chưa chuẩn, chỉ cần bổ sung cặp `(từ gốc, cách đọc thuần Việt)` vào `CURATED` trong [`dictionaries/build_pali_viet_dict.py`](dictionaries/build_pali_viet_dict.py) (ví dụ `Sayadaw` → `Sa da đo`).
 
 ### 3.2 Bước 2 — Xử lý file text dài 60–90 phút: Chia đoạn, Cache, Kiểm định, Ghép nối (KHÔNG cắt xén như thử nghiệm)
 So sánh trực tiếp với file tham chiếu `make_tts.py`:
@@ -126,34 +129,32 @@ So sánh trực tiếp với file tham chiếu `make_tts.py`:
     3. **Acoustic QA 4 tầng cho từng chunk (kế thừa từ `make_tts.py`)**: Kiểm tra `dur >= 0.25s`, `peak >= 0.015`, `rms >= 0.0025`, **khoảng lặng chết bên trong `<= 2.5s`**, chống lặp babble (`dur <= max(14, chars*0.25 + 10)`) và chống nuốt chữ (`dur >= chars*0.022`). Sai là tự tạo lại tối đa 3 lần (giảm temperature `0.75 -> 0.65 -> 0.55`).
     4. **Gắn nối chuẩn hóa (`stitch + loudnorm`)**: Cắt khoảng lặng thừa bằng ngưỡng thấp `0.0005` + đệm `80 ms` (để không cụt âm đầu như chữ `s` trong `samādiyāmi`), chèn `200 ms` giữa các câu trong đoạn và `500 ms` giữa các đoạn, xuất MP3 mono 24 kHz 64 kbps chuẩn phát thanh `-16 LUFS`.
 
-### 3.3 Bước 3 — Có cần để Google Colab test quality tự động không?
-**CÓ — và nên dùng cơ chế "QA Tự động bằng Code + Nghe kiểm tra nhanh 90 giây" (0 tốn Antigravity AI credit):**
-- Vì Google Colab chạy code Python bình thường (không phải agent LLM), việc chạy `pipeline.qa_audio` tốn **0 credit AI**:
-  1. **Kiểm tra kỹ thuật tự động 100%**: Xác minh file MP3 đủ số đoạn, `ffprobe` báo chuẩn `mp3 / 24000 Hz / mono / 64 kbps`, tổng thời lượng khớp với số ký tự văn bản (~13–16 ký tự/giây — phát hiện ngay nếu bị hụt mất nửa bài), `volumedetect` xác nhận âm lượng ổn định (`mean_volume` khoảng `-18 dB` đến `-14 dB`, không bị rè đỉnh `> 0 dB`).
-  2. **Nghe Spot-check bằng tai người ngay trong Colab (`IPython.display.Audio`)**: Cell 7 tự động cắt **3 đoạn mẫu 30 giây** (đoạn Đầu — đoạn Giữa nhiều Pāli nhất — đoạn Cuối bài) và hiện nút bấm **Play** ngay trên trình duyệt để bạn tự nghe kiểm tra chất lượng phát âm trong ~1 phút trước khi bấm xuất bản ở Cell 8.
+### 3.3 Bước 3 — QA Tự động & Chế Độ Auto-Loop Push Thẳng `main` Không Cần Canh Tay
+- **QA Tự động bằng Code (`0` tốn AI Credit):** Xác minh file MP3 đủ 100% số đoạn/chunk, `ffprobe` báo chuẩn `mp3 / 24000 Hz / mono / 64 kbps`, tổng thời lượng khớp văn bản (~13–16 ký tự/giây), và `volumedetect` chuẩn (`-24 dB` đến `-12 dB`).
+- **Auto-Loop Cuốn Chiếu trên Colab (`AUTO_PUBLISH_TARGET="main"`):** Ngay sau khi xong **từng bài** và vượt qua QA, Cell 5 tự động chọn đường xuất bản (`<= 5 MB` → commit vào repo; `> 5 MB` → upload Google Drive Public + cập nhật `archive.json`) và **push thẳng lên nhánh `main`** (có `git pull --rebase` tự động). Có thể bật `AUTO_PUBLISH_TARGET="pr"` nếu muốn duyệt từng PR, hoặc `"off"` để nghe thử **Cell 6** (3 clip 30s) rồi mới xuất bản ở **Cell 7**.
 
 ### 3.4 Bước 4 — Upload file voice lên GitHub đúng quy trình như thế nào?
 Trang web `theartofnoting.com` có 2 đường cấp audio trong `src/shared/catalog.ts`, kèm giới hạn cứng trong `scripts/audit-site-integrity.ts` (**cảnh báo ở `750 MB`, chặn deploy ở `950 MB`** trong `public/assets/`):
 
-| Loại bài | Dung lượng 1 file MP3 (64 kbps) | Cách đẩy đúng quy trình | Cập nhật metadata |
+| Loại bài | Dung lượng 1 file MP3 (64 kbps) | Cách đẩy đúng quy trình (`PUBLISH_MODE="auto"`) | Cập nhật metadata |
 | :--- | :--- | :--- | :--- |
-| **Bài ngắn** (`< 10 phút`, ví dụ `1.004`) | `<= 5 MB` | Đẩy trực tiếp vào `public/assets/discourses/audio/Aung Thu Kha/<series>_viet/` | `vietAudio: true` trong `drive_pipeline_state.json` |
+| **Bài ngắn** (`< 10 phút`, ví dụ `1.004`) | `<= 5 MB` | Đẩy trực tiếp vào `public/assets/discourses/audio/Aung Thu Kha/<series>_viet/` | `vietAudio: true` trong file state tương ứng (nếu có) |
 | **Bài dài** (`60–90 phút`, ví dụ `1.001`, `1.002`) | `~25–40 MB / bài` | **Upload lên Google Drive (chia sẻ Public Viewer)** → lấy `fileId` → gắn link `drive.usercontent.google.com/download?id=<FILE_ID>&export=download&confirm=t` | `externalAudioUrls.viet` trong `public/content/archive.json` + xóa bản mẫu tạm (nếu có) trong `1_viet/` + đặt `vietAudio: true` |
 
-> **Cảnh báo quan trọng về `catalog.ts`**: `mergeDiscourseWithMeta()` chỉ dùng `externalAudioUrls.viet` khi **không có file cùng ngôn ngữ trong thư mục repo `1_viet/`**. Do đó, `pipeline/publish_to_github.py --mode drive` sẽ **tự động xóa file sample tạm trong `1_viet/`** (nếu tồn tại) để trang web phát đúng bản full trên Google Drive!
+> **Cảnh báo quan trọng về `catalog.ts`**: `mergeDiscourseWithMeta()` chỉ dùng `externalAudioUrls.viet` khi **không có file cùng ngôn ngữ trong thư mục repo `1_viet/`**. Do đó, `pipeline/publish_to_github.py` ở chế độ `drive` sẽ **tự động xóa file sample tạm trong `1_viet/`** (nếu tồn tại) để trang web phát đúng bản full trên Google Drive!
 
 ---
 
 ## 4. Quy Trình Cập Nhật Từ Điển Sau Mỗi Bài Pháp Thoại (SOP)
 
-Mỗi khi hoàn tất phiên âm tiếng Miến + dịch tiếng Anh/Việt cho một bài mới (ví dụ `1.011`, `2.013`):
+Mỗi khi hoàn tất phiên âm tiếng Miến + dịch tiếng Anh/Việt cho một bài mới (ví dụ `1.011`, `2.013`) hoặc phát hiện từ đọc sai (`Sayadaw`, số `1.001`):
 1. Bổ sung lỗi ASR tiếng Miến vừa phát hiện vào `dhamma_content/training/burmese_corrections.jsonl` (dòng JSONL mới, không chứa thông tin cá nhân).
 2. Bổ sung từ Pāli mới vào `dhamma_content/src/data/paliExtracted.json`.
 3. Chạy cập nhật từ điển CSV CIT bên repo pipeline:
    ```bash
    python -m pipeline.sync_dict_from_content --content-repo ../dhamma_content --push-to-content
    ```
-   (Nếu nghe thấy từ Pāli viết không dấu đọc chưa chuẩn hoặc xuất hiện thẻ `<en>`, thêm vào `CURATED` trong [`dictionaries/build_pali_viet_dict.py`](dictionaries/build_pali_viet_dict.py) rồi chạy lại lệnh trên).
+   (Nếu nghe thấy từ Pāli/Miến đọc chưa chuẩn hoặc xuất hiện `<en>`, thêm vào `CURATED` trong [`dictionaries/build_pali_viet_dict.py`](dictionaries/build_pali_viet_dict.py) bằng **100% âm tiết thuần Việt** — VD `Sayadaw` → `Sa da đo` — rồi chạy lại lệnh trên).
 4. Chạy đồng bộ & kiểm định bắt buộc bên `dhamma_content`:
    ```bash
    cd ../dhamma_content
