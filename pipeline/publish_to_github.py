@@ -78,9 +78,15 @@ def update_pipeline_state(
     folder_prefix, _, raw_num = talk_id.partition(".")
     if not raw_num:
         return None
-    state_file = (
-        content_repo / "training" / ("drive_folder_02_state.json" if folder_prefix == "2" else "drive_pipeline_state.json")
-    )
+    state_map = {
+        "1": "drive_pipeline_state.json",
+        "2": "drive_folder_02_state.json",
+        "4": "drive_folder_04_state.json",
+    }
+    state_filename = state_map.get(folder_prefix)
+    if not state_filename:
+        return None
+    state_file = content_repo / "training" / state_filename
     if not state_file.is_file():
         return None
     state = json.loads(state_file.read_text(encoding="utf-8"))
@@ -171,6 +177,25 @@ def _copy_timestamps_sidecar(
     return dest
 
 
+def _has_git_remote(repo: Path, remote_name: str = "origin") -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "remote", "get-url", remote_name],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
+def _sync_base_branch_from_origin(content_repo: Path, base_branch: str) -> None:
+    _ensure_on_base_branch(content_repo, base_branch)
+    if _has_git_remote(content_repo, "origin"):
+        subprocess.run(["git", "-C", str(content_repo), "fetch", "origin", base_branch], check=True)
+        subprocess.run(
+            ["git", "-C", str(content_repo), "pull", "--rebase", "--autostash", "origin", base_branch],
+            check=True,
+        )
+
+
 def publish_audio(
     content_repo: Path,
     talk_id: str,
@@ -183,15 +208,21 @@ def publish_audio(
     allow_large_repo_file: bool = False,
     allow_subset: bool = False,
     create_pr: bool = False,
+    push_to_main: bool = False,
     base_branch: str = "main",
 ) -> Dict[str, Any]:
+    if create_pr and push_to_main:
+        raise ValueError("Cannot pass both create_pr=True and push_to_main=True.")
+
     cfg = load_config()
     pub_cfg = cfg["publish"]
     series_folder = str(cfg.get("series_folder", "Aung Thu Kha"))
     lineage_name = str(cfg.get("lineage_name", series_folder))
     sayadaw_name = str(cfg.get("sayadaw_name", series_folder))
 
-    if create_pr:
+    if push_to_main:
+        _sync_base_branch_from_origin(content_repo, base_branch)
+    elif create_pr:
         _ensure_on_base_branch(content_repo, base_branch)
 
     txt_path = discover_talk_transcript(content_repo, talk_id, series_folder=series_folder)
@@ -219,7 +250,17 @@ def publish_audio(
     mp3_mb = mp3_size / MB
     changed_paths: List[Path] = []
 
-    if mode == "drive":
+    resolved_mode = mode
+    if resolved_mode == "auto":
+        max_repo_mb = float(pub_cfg.get("repo_max_mp3_mb", 5.0))
+        warn_mb = float(pub_cfg.get("storage_warn_mb", 750.0))
+        assets_dir = content_repo / "public" / "assets"
+        existing_bytes = repo_audio_dest.stat().st_size if repo_audio_dest.is_file() else 0
+        sidecar_bytes = sidecar_path.stat().st_size if sidecar_path is not None and sidecar_path.is_file() else 0
+        projected_mb = (measure_dir_bytes(assets_dir) - existing_bytes + mp3_size + sidecar_bytes) / MB
+        resolved_mode = "repo" if (mp3_mb <= max_repo_mb and projected_mb < warn_mb) else "drive"
+
+    if resolved_mode == "drive":
         if not drive_file_id:
             raise ValueError("--drive-file-id is required when --mode drive")
         clean_id = extract_drive_file_id(drive_file_id)
@@ -270,7 +311,7 @@ def publish_audio(
         }
         if timestamps_dest is not None:
             publish_detail["timestamps_repo_path"] = str(timestamps_dest.relative_to(content_repo))
-    elif mode == "repo":
+    elif resolved_mode == "repo":
         max_repo_mb = float(pub_cfg.get("repo_max_mp3_mb", 5.0))
         if mp3_mb > max_repo_mb and not allow_large_repo_file:
             raise RuntimeError(
@@ -299,7 +340,7 @@ def publish_audio(
         state_file = update_pipeline_state(
             content_repo,
             talk_id,
-            f"Published Vietnamese audio into repository 1_viet/ ({mp3_mb:.2f} MB, CIT v3turbo fp32 Thái Sơn).",
+            f"Published Vietnamese audio into repository {series_prefix}_viet/ ({mp3_mb:.2f} MB, CIT v3turbo fp32 Thái Sơn).",
         )
         if state_file is not None:
             changed_paths.append(state_file)
@@ -315,7 +356,17 @@ def publish_audio(
     else:
         raise ValueError(f"Unsupported publish mode '{mode}'")
 
-    if create_pr:
+    if push_to_main:
+        commit_sha = _commit_and_push_to_main(
+            content_repo,
+            talk_id,
+            publish_detail,
+            base_branch=base_branch,
+            changed_paths=changed_paths,
+        )
+        publish_detail["commit_sha"] = commit_sha
+        publish_detail["pushed_branch"] = base_branch
+    elif create_pr:
         pr_url = _commit_push_and_open_pr(
             content_repo,
             talk_id,
@@ -356,6 +407,111 @@ def _git_is_tracked(repo: Path, rel_path: str) -> bool:
     return proc.returncode == 0
 
 
+def _stage_changed_paths(content_repo: Path, changed_paths: Optional[List[Path]]) -> None:
+    if changed_paths:
+        rel_paths: List[str] = []
+        seen = set()
+        resolved_repo = content_repo.resolve()
+        for p in changed_paths:
+            resolved_p = p.resolve()
+            rel = str(resolved_p.relative_to(resolved_repo))
+            if rel in seen:
+                continue
+            if resolved_p.exists() or _git_is_tracked(content_repo, rel):
+                seen.add(rel)
+                rel_paths.append(rel)
+        if rel_paths:
+            subprocess.run(
+                ["git", "-C", str(content_repo), "add", "-A", "--", *rel_paths],
+                check=True,
+            )
+    else:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(content_repo),
+                "add",
+                "-A",
+                "--",
+                ".",
+                ":!training/pali_viet_tts_dictionary.csv",
+            ],
+            check=True,
+        )
+
+
+def _git_push_ref(content_repo: Path, target_branch: str, set_upstream: bool = False) -> None:
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    origin_url = subprocess.run(
+        ["git", "-C", str(content_repo), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    cmd = ["git", "-C", str(content_repo), "push"]
+    if set_upstream:
+        cmd.append("-u")
+    if token and origin_url.startswith("https://github.com/"):
+        auth_url = origin_url.replace("https://github.com/", f"https://x-access-token:{token}@github.com/")
+        cmd.extend([auth_url, f"HEAD:{target_branch}"])
+    else:
+        cmd.extend(["origin", f"HEAD:{target_branch}"])
+
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        err_text = (proc.stderr or proc.stdout or "git push failed").strip()
+        if token:
+            err_text = err_text.replace(token, "***")
+        raise RuntimeError(f"Git push to '{target_branch}' failed: {err_text}")
+
+
+def _commit_and_push_to_main(
+    content_repo: Path,
+    talk_id: str,
+    detail: Dict[str, Any],
+    base_branch: str = "main",
+    changed_paths: Optional[List[Path]] = None,
+) -> str:
+    _ensure_on_base_branch(content_repo, base_branch)
+    _stage_changed_paths(content_repo, changed_paths)
+
+    staged = subprocess.run(
+        ["git", "-C", str(content_repo), "diff", "--cached", "--quiet"],
+    )
+    if staged.returncode == 0:
+        return subprocess.run(
+            ["git", "-C", str(content_repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    msg = f"feat(audio): publish Vietnamese TTS for talk {talk_id} ({detail['mode']})"
+    assert_zero_gmail_leak(msg, label="commit message")
+    subprocess.run(["git", "-C", str(content_repo), "commit", "-m", msg], check=True)
+
+    try:
+        _git_push_ref(content_repo, base_branch, set_upstream=False)
+    except RuntimeError:
+        if _has_git_remote(content_repo, "origin"):
+            subprocess.run(
+                ["git", "-C", str(content_repo), "pull", "--rebase", "--autostash", "origin", base_branch],
+                check=True,
+            )
+            _git_push_ref(content_repo, base_branch, set_upstream=False)
+        else:
+            raise
+
+    return subprocess.run(
+        ["git", "-C", str(content_repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 def _commit_push_and_open_pr(
     content_repo: Path,
     talk_id: str,
@@ -370,57 +526,13 @@ def _commit_push_and_open_pr(
         check=True,
     )
     try:
-        if changed_paths:
-            rel_paths: List[str] = []
-            seen = set()
-            resolved_repo = content_repo.resolve()
-            for p in changed_paths:
-                resolved_p = p.resolve()
-                rel = str(resolved_p.relative_to(resolved_repo))
-                if rel in seen:
-                    continue
-                if resolved_p.exists() or _git_is_tracked(content_repo, rel):
-                    seen.add(rel)
-                    rel_paths.append(rel)
-            if rel_paths:
-                subprocess.run(
-                    ["git", "-C", str(content_repo), "add", "-A", "--", *rel_paths],
-                    check=True,
-                )
-        else:
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(content_repo),
-                    "add",
-                    "-A",
-                    "--",
-                    ".",
-                    ":!training/pali_viet_tts_dictionary.csv",
-                ],
-                check=True,
-            )
+        _stage_changed_paths(content_repo, changed_paths)
 
         msg = f"feat(audio): publish Vietnamese TTS for talk {talk_id} ({detail['mode']})"
         assert_zero_gmail_leak(msg, label="commit message")
         subprocess.run(["git", "-C", str(content_repo), "commit", "-m", msg], check=True)
 
-        token = os.environ.get("GITHUB_TOKEN", "").strip()
-        if token:
-            origin_url = subprocess.run(
-                ["git", "-C", str(content_repo), "remote", "get-url", "origin"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-            if origin_url.startswith("https://github.com/"):
-                auth_url = origin_url.replace("https://github.com/", f"https://x-access-token:{token}@github.com/")
-                subprocess.run(["git", "-C", str(content_repo), "push", "-u", auth_url, f"HEAD:{branch_name}"], check=True)
-            else:
-                subprocess.run(["git", "-C", str(content_repo), "push", "-u", "origin", branch_name], check=True)
-        else:
-            subprocess.run(["git", "-C", str(content_repo), "push", "-u", "origin", branch_name], check=True)
+        _git_push_ref(content_repo, branch_name, set_upstream=True)
 
         title = f"feat(audio): publish Vietnamese TTS for talk {talk_id}"
         body = (
@@ -431,6 +543,7 @@ def _commit_push_and_open_pr(
         )
         assert_zero_gmail_leak(body, label="PR description")
 
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
         gh_bin = shutil.which("gh")
         if gh_bin and not token:
             proc = subprocess.run(
@@ -451,12 +564,12 @@ def _commit_push_and_open_pr(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Publish verified Vietnamese audio to dhamma_content via PR.")
+    parser = argparse.ArgumentParser(description="Publish verified Vietnamese audio to dhamma_content via PR or main.")
     parser.add_argument("--content-repo", default=None, help="Path to theartofnoting/dhamma_content")
     parser.add_argument("--talk", required=True, help="Talk ID (e.g. 1.001, 1.004)")
     parser.add_argument("--mp3", required=True, help="Path to QA-verified Vietnamese MP3")
     parser.add_argument("--timestamps", default=None, help="Optional path to <stem>_viet.timestamps.json sidecar")
-    parser.add_argument("--mode", choices=["drive", "repo"], required=True)
+    parser.add_argument("--mode", choices=["auto", "drive", "repo"], required=True)
     parser.add_argument("--drive-file-id", default=None, help="Google Drive file ID or sharing URL (for --mode drive)")
     parser.add_argument("--skip-qa", action="store_true")
     parser.add_argument("--skip-url-check", action="store_true")
@@ -467,6 +580,7 @@ def main() -> int:
         help="Explicitly allow publishing a subset/sample MP3 created with --segments or --max-segments",
     )
     parser.add_argument("--create-pr", action="store_true")
+    parser.add_argument("--push-to-main", action="store_true")
     parser.add_argument("--base-branch", default="main")
     args = parser.parse_args()
 
@@ -482,6 +596,7 @@ def main() -> int:
         allow_large_repo_file=args.allow_large_repo_file,
         allow_subset=args.allow_subset,
         create_pr=args.create_pr,
+        push_to_main=args.push_to_main,
         base_branch=args.base_branch,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -15,9 +15,10 @@ description: Synchronize Burmese ASR corrections, Pāli glossary JSONs, and the 
    ```bash
    python -m pipeline.sync_dict_from_content --content-repo ../dhamma_content --push-to-content
    ```
-2. **If an unaccented ASCII Pāli term triggers `<en>` fallback**:
+2. **If an unaccented Pāli/Burmese term triggers `<en>` fallback or sounds mispronounced**:
    - Open `dictionaries/build_pali_viet_dict.py`.
-   - Add `(term, vietnamese_phonetics, False)` to `CURATED` using Southern-clean `r`, `ya`/`yô`/`yu`/`yăm` (not `yê`/`yinh`), and `di` (for standalone bare `gi` before `i`).
+   - Add `(term, vietnamese_phonetics, False)` to `CURATED` using **pure Vietnamese syllables** (never leave non-Vietnamese `ya` for `Sayadaw` — use `Sa da đo`; keep Southern-clean `r`, `yô`/`yu`/`yăm`, and `di` for bare `gi` before `i`).
+   - Verify dotted talk numbers (`Số 1.001`, `1.004`) normalize via `normalize_talk_numbers_for_tts()` in `pipeline/common.py` so TTS never reads them as thousands.
    - Re-run step 1.
 3. **Update Burmese & Pāli JSONL/JSON SSOT inside `dhamma_content` after new talks**:
    - Append PII-free ASR pairs to `dhamma_content/training/burmese_corrections.jsonl`.

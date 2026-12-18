@@ -22,6 +22,7 @@ except ModuleNotFoundError:
 
 from pipeline.cit_tts_engine import (
     audit_audio_chunk,
+    audit_pronunciation_paragraphs,
     chunk_cache_key,
     compute_synthesis_content_hash,
     synthesize_talk,
@@ -29,13 +30,21 @@ from pipeline.cit_tts_engine import (
 from pipeline.common import (
     REPO_ROOT,
     assert_zero_gmail_leak,
+    discover_pending_talks,
+    extract_vietnamese_paragraphs,
     load_config,
+    normalize_talk_numbers_for_tts,
     parse_segment_spec,
     split_paragraph_for_tts,
     timestamps_path_for_mp3,
 )
-from pipeline.publish_to_github import extract_drive_file_id, publish_audio
+from pipeline.publish_to_github import (
+    extract_drive_file_id,
+    publish_audio,
+    update_pipeline_state,
+)
 from pipeline.qa_audio import audit_mp3_deliverable
+from pipeline.run_pipeline import run_orchestrator
 
 
 def _make_tone(sec: float, sr: int = 24000, amp: float = 0.25):
@@ -749,6 +758,8 @@ class TestPublishingWorkflow(unittest.TestCase):
 
 class TestColabNotebookStructureAndSyntax(unittest.TestCase):
     def test_colab_notebook_valid_nbformat_python_ast_and_safety_rules(self) -> None:
+        import re
+
         nb_path = REPO_ROOT / "colab" / "Dhamma_Viet_TTS_Colab.ipynb"
         self.assertTrue(nb_path.is_file(), f"Missing Colab notebook: {nb_path}")
         raw_nb = nb_path.read_text(encoding="utf-8")
@@ -756,17 +767,25 @@ class TestColabNotebookStructureAndSyntax(unittest.TestCase):
         nb = json.loads(raw_nb)
         self.assertEqual(nb.get("nbformat"), 4)
         cells = nb.get("cells") or []
-        self.assertGreaterEqual(len(cells), 7)
+        self.assertGreaterEqual(len(cells), 8)
 
         all_code_sources = []
         for idx, cell in enumerate(cells):
             if cell.get("cell_type") != "code":
                 continue
+            self.assertEqual(cell.get("outputs"), [], f"Code cell #{idx} must have empty outputs")
+            self.assertIsNone(cell.get("execution_count"), f"Code cell #{idx} must have execution_count=None")
             src = "".join(cell.get("source") or [])
             all_code_sources.append(src)
             # Filter Colab shell magics ('!', '%') before validating pure Python syntax
             py_lines = []
             for line in src.splitlines():
+                if "# @param " in line:
+                    self.assertRegex(
+                        line,
+                        r"# @param (?:\{[^}]+\}|\[[^\]]+\])\s*$",
+                        f"Trailing text after @param spec in cell #{idx}: {line}",
+                    )
                 stripped = line.lstrip()
                 indent = line[: len(line) - len(stripped)]
                 if stripped.startswith(("!", "%")):
@@ -780,11 +799,292 @@ class TestColabNotebookStructureAndSyntax(unittest.TestCase):
                 self.fail(f"SyntaxError in Colab code cell #{idx}: {exc}")
 
         combined_code = "\n".join(all_code_sources)
-        self.assertIn('TARGET_TALKS = "1.001,1.002"', combined_code)
-        self.assertIn('PUBLISH_MODE = "drive"', combined_code)
+        self.assertIn('TARGET_TALKS = "pending"', combined_code)
+        self.assertIn('PUBLISH_MODE = "auto"', combined_code)
+        self.assertIn('AUTO_PUBLISH_TARGET = "main"', combined_code)
         self.assertIn('CACHE_DIR = DRIVE_WORKSPACE / "cache"', combined_code)
         self.assertNotIn("segments_spec=", combined_code)
         self.assertNotIn("max_segments=", combined_code)
+        self.assertTrue(re.search(r'SORT_ORDER = "shortest_first"', combined_code))
+
+
+class TestPronunciationAndAutoLoop(unittest.TestCase):
+    def test_normalize_talk_numbers_and_preserve_real_thousands(self) -> None:
+        self.assertEqual(
+            normalize_talk_numbers_for_tts("Số 1.001. Hôm nay", is_title_line=True),
+            "Số một chấm không không một. Hôm nay",
+        )
+        self.assertEqual(
+            normalize_talk_numbers_for_tts("Số 1. 001.", is_title_line=True),
+            "Số một chấm không không một.",
+        )
+        self.assertEqual(
+            normalize_talk_numbers_for_tts("1. 001. Hôm nay", is_title_line=True),
+            "một chấm không không một. Hôm nay",
+        )
+        self.assertEqual(
+            normalize_talk_numbers_for_tts("Số 1.004.", is_title_line=True),
+            "Số một chấm không không bốn.",
+        )
+        self.assertEqual(
+            normalize_talk_numbers_for_tts("Số 2.012."),
+            "Số hai chấm không một hai.",
+        )
+        self.assertEqual(
+            normalize_talk_numbers_for_tts("Bài 4.001 nói rằng", is_title_line=False),
+            "Bài bốn chấm không không một nói rằng",
+        )
+        real_thousands = "Cách đây 1.000 năm, rồi 2.500 năm, có 10.000 vị chư Thiên."
+        self.assertEqual(
+            normalize_talk_numbers_for_tts(real_thousands, is_title_line=False),
+            real_thousands,
+        )
+
+        raw_transcript = (
+            "[00:00] 1.004. Thử nghiệm tiêu đề\n\n"
+            "[00:05] Trong bài Số 1.001, cách đây 2.500 năm.\n"
+        )
+        paras = extract_vietnamese_paragraphs(raw_transcript)
+        self.assertEqual(
+            paras,
+            [
+                "một chấm không không bốn. Thử nghiệm tiêu đề",
+                "Trong bài Số một chấm không không một, cách đây 2.500 năm.",
+            ],
+        )
+
+    def test_sayadaw_dictionary_pure_vietnamese_syllables(self) -> None:
+        import csv
+
+        dict_path = REPO_ROOT / "dictionaries" / "pali_viet_tts_dictionary.csv"
+        with dict_path.open(encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        by_term = {row["Từ gốc"]: row for row in rows}
+        expected = {
+            "Sayadaw": "Sa da đo",
+            "Sayadawgyi": "Sa da đo chi",
+            "Sayadawkyi": "Sa da đo ki",
+            "Sayādaw": "Sa da đo",
+            "Saya-daw": "Sa da đo",
+        }
+        for term, reading in expected.items():
+            self.assertIn(term, by_term, f"Missing dictionary entry for {term}")
+            self.assertEqual(by_term[term]["Cách đọc"], reading)
+            self.assertEqual(by_term[term]["Phân biệt hoa thường"], "không")
+            self.assertNotIn("ya", by_term[term]["Cách đọc"].lower())
+
+    def test_audit_pronunciation_paragraphs_flags_numbers_and_suspicious(self) -> None:
+        audit = audit_pronunciation_paragraphs(
+            ["Số 1.004. Bài đọc về Sayadaw và âm tiết ya chưa Việt hóa."]
+        )
+        self.assertEqual(audit["leftover_pali"], 0)
+        self.assertIn("Số 1.004", audit["unconverted_talk_numbers"])
+        self.assertIn("Sayadaw", audit["suspicious_tokens"])
+        self.assertIn("ya", audit["suspicious_tokens"])
+        self.assertTrue(audit["title_preview"].startswith("Số 1.004."))
+
+    def test_discover_pending_talks_multi_folder_and_sort_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            text_dir = repo / "public" / "assets" / "discourses" / "text" / "Aung Thu Kha"
+            audio_root = repo / "public" / "assets" / "discourses" / "audio" / "Aung Thu Kha"
+            text_dir.mkdir(parents=True)
+            (repo / "public" / "content").mkdir(parents=True)
+            (repo / "training").mkdir(parents=True)
+
+            # 1.001 already has local mp3 > 10KB -> skipped
+            (text_dir / "1.001_done_viet.txt").write_text("Bài xong.", encoding="utf-8")
+            (audio_root / "1_viet").mkdir(parents=True)
+            (audio_root / "1_viet" / "1.001_done_viet.mp3").write_bytes(b"a" * 12_000)
+
+            # 1.003 has local sample mp3 > 10KB, but state says vietAudio=False -> still pending
+            (text_dir / "1.003_sample_viet.txt").write_text("Bài 1.003 khá dài " * 20, encoding="utf-8")
+            (audio_root / "1_viet" / "1.003_sample_viet.mp3").write_bytes(b"b" * 12_000)
+
+            # 1.008 has externalAudioUrls.viet -> skipped
+            (text_dir / "1.008_drive_viet.txt").write_text("Bài trên Drive.", encoding="utf-8")
+
+            # 2.001 pending medium length
+            (text_dir / "2.001_folder2_viet.txt").write_text("Bài hai " * 5, encoding="utf-8")
+
+            # 001 (Folder 3 format without dot) pending longest
+            (text_dir / "001_folder3_viet.txt").write_text("Bài ba " * 30, encoding="utf-8")
+
+            # 4.001 pending shortest
+            (text_dir / "4.001_folder4_viet.txt").write_text("Ngắn.", encoding="utf-8")
+
+            (repo / "public" / "content" / "archive.json").write_text(
+                json.dumps(
+                    {
+                        "discourseMeta": {
+                            "Aung Thu Kha::Aung Thu Kha::1.008": {
+                                "externalAudioUrls": {"viet": "https://drive.google.com/uc?id=abc&export=download"}
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (repo / "training" / "drive_pipeline_state.json").write_text(
+                json.dumps(
+                    {
+                        "folderCode": "01",
+                        "talks": {
+                            "001": {"number": "001", "stages": {"vietAudio": True}},
+                            "003": {"number": "003", "stages": {"vietAudio": False}},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            self.assertEqual(
+                discover_pending_talks(repo, sort_order="series_order"),
+                ["1.003", "2.001", "001", "4.001"],
+            )
+            self.assertEqual(
+                discover_pending_talks(repo, sort_order="shortest_first"),
+                ["4.001", "2.001", "001", "1.003"],
+            )
+
+    def test_update_pipeline_state_does_not_leak_folder4_into_folder1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "training").mkdir(parents=True)
+            f1_path = repo / "training" / "drive_pipeline_state.json"
+            f4_path = repo / "training" / "drive_folder_04_state.json"
+            f1_orig = {
+                "folderCode": "01",
+                "talks": {"001": {"number": "001", "stages": {"vietAudio": False}, "lastMessage": "orig_f1"}},
+            }
+            f4_orig = {
+                "folderCode": "04",
+                "talks": {"001": {"number": "001", "stages": {"vietAudio": False}, "lastMessage": "orig_f4"}},
+            }
+            f1_path.write_text(json.dumps(f1_orig), encoding="utf-8")
+            f4_path.write_text(json.dumps(f4_orig), encoding="utf-8")
+
+            updated_path = update_pipeline_state(repo, "4.001", "f4 updated")
+            self.assertEqual(updated_path, f4_path)
+
+            f1_after = json.loads(f1_path.read_text(encoding="utf-8"))
+            f4_after = json.loads(f4_path.read_text(encoding="utf-8"))
+            self.assertEqual(f1_after, f1_orig)
+            self.assertTrue(f4_after["talks"]["001"]["stages"]["vietAudio"])
+            self.assertEqual(f4_after["talks"]["001"]["lastMessage"], "f4 updated")
+
+    def test_publish_audio_auto_mode_pushes_to_bare_remote_main(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bare_remote = tmp_path / "remote.git"
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare_remote)], check=True, capture_output=True)
+
+            seed_repo = tmp_path / "seed"
+            subprocess.run(["git", "clone", str(bare_remote), str(seed_repo)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed_repo), "config", "user.name", "Test Runner"], check=True)
+            subprocess.run(["git", "-C", str(seed_repo), "config", "user.email", "runner@example.invalid"], check=True)
+
+            text_dir = seed_repo / "public" / "assets" / "discourses" / "text" / "Aung Thu Kha"
+            text_dir.mkdir(parents=True)
+            (text_dir / "4.001_test_viet.txt").write_text("Số 4.001. Nội dung bài đọc ngắn.\n", encoding="utf-8")
+            (seed_repo / "training").mkdir(parents=True)
+            (seed_repo / "training" / "drive_folder_04_state.json").write_text(
+                json.dumps(
+                    {
+                        "folderCode": "04",
+                        "talks": {"001": {"number": "001", "stages": {"vietAudio": False}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "-C", str(seed_repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(seed_repo), "commit", "-m", "init"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed_repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+            mp3_path = tmp_path / "4.001_test_viet.mp3"
+            mp3_path.write_bytes(b"ID3" + b"\x00" * 2048)
+            ts_path = timestamps_path_for_mp3(mp3_path)
+            ts_path.write_text(
+                json.dumps(
+                    {
+                        "assembledParagraphs": 1,
+                        "assembledChunks": 1,
+                        "totalChunks": 1,
+                        "segments": [{"index": 0, "start": 0.0, "end": 1.0}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            res = publish_audio(
+                content_repo=seed_repo,
+                talk_id="4.001",
+                mp3_path=mp3_path,
+                mode="auto",
+                timestamps_path=ts_path,
+                skip_qa=True,
+                push_to_main=True,
+            )
+            self.assertEqual(res["mode"], "repo")
+            self.assertEqual(res["pushed_branch"], "main")
+            remote_head = subprocess.run(
+                ["git", "--git-dir", str(bare_remote), "rev-parse", "refs/heads/main"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertEqual(res["commit_sha"], remote_head)
+
+            dest_mp3 = seed_repo / "public" / "assets" / "discourses" / "audio" / "Aung Thu Kha" / "4_viet" / "4.001_test_viet.mp3"
+            self.assertTrue(dest_mp3.is_file())
+            f4_state = json.loads((seed_repo / "training" / "drive_folder_04_state.json").read_text(encoding="utf-8"))
+            self.assertTrue(f4_state["talks"]["001"]["stages"]["vietAudio"])
+
+    def test_run_orchestrator_auto_loop_pending_max_talks_and_callback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            out_dir = tmp_path / "out"
+            text_dir = repo / "public" / "assets" / "discourses" / "text" / "Aung Thu Kha"
+            text_dir.mkdir(parents=True)
+            out_dir.mkdir(parents=True)
+
+            (text_dir / "1.003_long_viet.txt").write_text("Bài 1.003 nội dung dài " * 20, encoding="utf-8")
+            (text_dir / "4.001_short_viet.txt").write_text("Số 4.001. Bài ngắn.", encoding="utf-8")
+
+            def _fake_synth(talk_id, content_repo, tts, pdict, cfg, output_dir, cache_dir, force=False, keep_cache=True):
+                mp3 = output_dir / f"{talk_id}_short_viet.mp3"
+                mp3.write_bytes(b"ID3" + b"\x00" * 1024)
+                timestamps_path_for_mp3(mp3).write_text("{}", encoding="utf-8")
+                return mp3
+
+            class _FakePdict:
+                def apply(self, text: str) -> str:
+                    return text
+
+            callbacks = []
+            with (
+                mock.patch("pipeline.run_pipeline.load_pronunciation_dict", return_value=_FakePdict()),
+                mock.patch("pipeline.run_pipeline.create_tts_instance", return_value=object()),
+                mock.patch("pipeline.run_pipeline.synthesize_talk", side_effect=_fake_synth),
+                mock.patch("pipeline.run_pipeline.audit_mp3_deliverable", return_value={"passed": True, "issues": []}),
+            ):
+                res = run_orchestrator(
+                    content_repo=repo,
+                    talks_spec="pending",
+                    output_dir=out_dir,
+                    cache_dir=tmp_path / "cache",
+                    skip_dict_sync=True,
+                    sort_order="shortest_first",
+                    max_talks=1,
+                    on_talk_complete=lambda item: callbacks.append(item["talk_id"]) or {"ok": True},
+                )
+
+            self.assertEqual(res["status"], "completed")
+            self.assertEqual(callbacks, ["4.001"])
+            self.assertEqual(len(res["results"]), 1)
+            self.assertEqual(res["results"][0]["talk_id"], "4.001")
+            self.assertEqual(res["results"][0]["publish"], {"ok": True})
 
 
 if __name__ == "__main__":

@@ -6,14 +6,14 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .cit_tts_engine import (
+    audit_pronunciation_paragraphs,
     create_tts_instance,
     load_pronunciation_dict,
     prepare_talk_chunks,
     synthesize_talk,
-    validate_prepared_paragraphs,
 )
 from .common import (
     REPO_ROOT,
@@ -44,6 +44,9 @@ def run_orchestrator(
     voice: Optional[str] = None,
     bitrate: Optional[str] = None,
     threads: Optional[int] = None,
+    sort_order: str = "series_order",
+    max_talks: int = 0,
+    on_talk_complete: Optional[Callable[[Dict[str, Any]], Any]] = None,
 ) -> Dict[str, Any]:
     cfg = load_config()
     tts_cfg = cfg["tts"]
@@ -61,37 +64,54 @@ def run_orchestrator(
     if not skip_dict_sync:
         sync_and_validate(content_repo, csv_out=PIPELINE_CSV, push_to_content=push_dict_to_content)
 
+    series_folder = str(cfg.get("series_folder", "Aung Thu Kha"))
     talk_ids = (
-        discover_pending_talks(content_repo)
+        discover_pending_talks(content_repo, series_folder=series_folder, sort_order=sort_order)
         if talks_spec.strip().lower() == "pending"
         else [t.strip() for t in talks_spec.split(",") if t.strip()]
     )
+    if max_talks and max_talks > 0:
+        talk_ids = talk_ids[:max_talks]
     if not talk_ids:
         return {"talks": [], "status": "no_talks_pending"}
 
     pdict = load_pronunciation_dict(PIPELINE_CSV)
-    series_folder = str(cfg.get("series_folder", "Aung Thu Kha"))
     max_chunk_chars = int(tts_cfg.get("max_chunk_chars", 240))
 
     plan_entries: List[Dict[str, Any]] = []
     for tid in talk_ids:
         txt_path = discover_talk_transcript(content_repo, tid, series_folder=series_folder)
         groups, applied = prepare_talk_chunks(txt_path.read_text(encoding="utf-8"), pdict, max_chunk_chars=max_chunk_chars)
-        leftover, en_spans = validate_prepared_paragraphs(applied)
+        audit = audit_pronunciation_paragraphs(applied)
+        leftover = int(audit["leftover_pali"])
+        unconverted_nums = list(audit["unconverted_talk_numbers"])
+        en_spans = list(audit["en_spans"])
+        suspicious_tokens = list(audit["suspicious_tokens"])
+        title_preview = str(audit["title_preview"])
+
         if leftover > 0:
             raise RuntimeError(f"Talk {tid} has {leftover} paragraphs with leftover Pāli diacritics.")
+        if unconverted_nums:
+            raise RuntimeError(
+                f"Talk {tid} has unconverted dotted talk numbers {unconverted_nums[:5]} that TTS could misread as thousands."
+            )
+
         entry = {
             "talk_id": tid,
             "transcript": str(txt_path),
             "paragraphs": len(applied),
             "chunks": sum(len(g) for g in groups),
             "leftover_pali": leftover,
+            "unconverted_talk_numbers": unconverted_nums,
             "en_spans": en_spans,
+            "suspicious_tokens": suspicious_tokens,
+            "title_preview": title_preview,
         }
         plan_entries.append(entry)
         print(
             f"READY {tid}: {entry['paragraphs']} paragraphs, {entry['chunks']} chunks, "
-            f"leftover_pali={leftover}, en_spans={len(en_spans)}",
+            f"leftover_pali={leftover}, en_spans={len(en_spans)}, "
+            f"suspicious={len(suspicious_tokens)} | title={title_preview[:70]}",
             flush=True,
         )
 
@@ -131,16 +151,19 @@ def run_orchestrator(
             qa_cfg=cfg["qa"],
             timestamps_path=ts_path if ts_path.is_file() else None,
         )
-        results.append(
-            {
-                "talk_id": tid,
-                "mp3": str(mp3_path),
-                "timestamps": str(ts_path) if ts_path.is_file() else None,
-                "qa": qa,
-            }
-        )
+        item: Dict[str, Any] = {
+            "talk_id": tid,
+            "mp3": str(mp3_path),
+            "timestamps": str(ts_path) if ts_path.is_file() else None,
+            "qa": qa,
+        }
         if not qa["passed"]:
             raise RuntimeError(f"Post-synthesis QA failed for {tid}: {qa['issues']}")
+        if on_talk_complete is not None:
+            publish_res = on_talk_complete(item)
+            if publish_res is not None:
+                item["publish"] = publish_res
+        results.append(item)
 
     return {"status": "completed", "results": results}
 
@@ -149,6 +172,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run full Vietnamese Dhamma TTS pipeline.")
     parser.add_argument("--content-repo", default=None, help="Path to theartofnoting/dhamma_content checkout")
     parser.add_argument("--talks", default="1.004", help="Comma-separated talk IDs or 'pending'")
+    parser.add_argument("--sort-order", choices=["series_order", "shortest_first"], default="series_order")
+    parser.add_argument("--max-talks", type=int, default=0, help="Max talks to process (0 = all)")
     parser.add_argument("--output-dir", default=None, help="Directory for output MP3 files")
     parser.add_argument("--cache-dir", default=None, help="Directory for persistent SHA-256 WAV chunks")
     parser.add_argument("--clips-dir", default=None, help="Optional directory to extract 30s spot-check clips")
@@ -182,6 +207,8 @@ def main() -> int:
         voice=args.voice,
         bitrate=args.bitrate,
         threads=args.threads,
+        sort_order=args.sort_order,
+        max_talks=args.max_talks,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

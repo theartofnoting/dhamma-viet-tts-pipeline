@@ -18,17 +18,20 @@ Bạn (AI Agent hoặc người vận hành) phải đọc tệp này **trước
 2. **Dictionary SSOT Before Audio (Từ điển là nguồn chân lý duy nhất)**:
    - Trước mọi lần tạo giọng nói, **luôn** chạy đồng bộ từ điển từ `dhamma_content` (`python -m pipeline.sync_dict_from_content`) và xác nhận `pali_viet_tts_dictionary.csv` đồng khớp với `src/data/paliExtracted.json` và `training/burmese_corrections.jsonl`.
    - Sau mọi lần chuyển âm / dịch bài pháp thoại mới, bắt buộc cập nhật từ điển tiếng Miến + Pāli và chạy `npm run dict:sync` bên `dhamma_content`.
-3. **Zero Silent Pāli Corruption (Không để lọt Pāli/English IPA)**:
-   - Không chạy tổng hợp audio khi `--validate-only` còn báo `leftover_pali > 0` hoặc `en_spans > 0` từ `sea-g2p`.
+3. **Zero Silent Pāli Corruption & Number Normalization (Không để lọt Pāli/English IPA hay đọc nhầm số bài thành hàng nghìn)**:
+   - Không chạy tổng hợp audio khi `--validate-only` còn báo `leftover_pali > 0`, `unconverted_talk_numbers` (`Số 1.001` / `1.004`), hoặc `en_spans > 0` từ `sea-g2p`.
+   - **Chuẩn hóa mã số bài pháp thoại:** Các mã dạng `Số 1.001`, `1.004`, `2.001`, `4.001` **phải** được `normalize_talk_numbers_for_tts()` chuyển thành dạng đọc từng chữ số có `"chấm"` (VD: `Số một chấm không không một`, `Số một chấm không không bốn`) để `sea-g2p` không đọc nhầm thành `"một ngàn không trăm lẻ..."` (nhưng giữ nguyên các con số hàng nghìn thực thụ như `1.000 năm`, `2.500 năm`).
+   - **Âm tiết thuần Việt (Sayadaw / mượn tiếng Miến):** Tuyệt đối không dùng âm tiết lai ngoại ngữ như `ya` cho `Sayadaw` — ánh xạ chuẩn là `Sayadaw` → `Sa da đo`, `Sayadawgyi` → `Sa da đo chi`, `Sayadawkyi` → `Sa da đo ki` (với giọng Nam Bộ `Thái Sơn`, âm `da` đọc mượt thành `/ja/` tự nhiên, không bị khựng hay rơi vào `<en>`).
    - Mọi biến âm viết không dấu (như `citta-visuddhi`, `brahma-cariyā`, `Saṁyutta`) phải có mục ánh xạ sang âm tiết thuần Việt rõ chữ `r`, `y`, `đ`.
    - Trên CPU không có `avx512_vnni`, **cấm** dùng `v3turbo int8` cho bản phát hành (dùng `fp32`); ưu tiên giọng Nam (`Thái Sơn`) để bảo toàn âm `r` Pāli thay vì giọng Bắc (`r` → `z`).
 4. **No Truncation — Split, Cache (SHA-256), Audit, Stitch (Tuyệt đối không cắt xén bài dài)**:
    - Bài pháp thoại dài (60–90 phút) **không bao giờ** bị cắt cụt nội dung. Phải tách câu/đoạn tự nhiên (`<= 240` ký tự/chunk), lưu cache từng chunk theo mã băm `SHA-256`, kiểm định từng chunk (đỉnh âm `peak`, mức `RMS`, khoảng lặng chết bên trong `<= 2.5s`, ngưỡng thời lượng chống lặp babble / chống nuốt chữ) và tự thử lại tối đa 3 lần trước khi ghép nối hoàn chỉnh.
 5. **Storage Budget Guard (Bảo vệ giới hạn GitHub Pages `< 750 MB` / `< 950 MB`)**:
    - Đẩy file `.mp3` trực tiếp vào `dhamma_content/public/assets/.../1_viet/` **chỉ áp dụng** cho bài ngắn (`<= 5 MB`) và khi tổng `public/assets/` dự kiến **dưới `750 MB`**.
-   - Với mọi bài dài (`60–90 phút`, `20–30 MB`) hoặc chạy hàng loạt nhiều bài: **bắt buộc** đẩy file MP3 lên Google Drive công khai và mở PR cập nhật `externalAudioUrls.viet` trong `public/content/archive.json` (đồng thời xóa file mẫu tạm nếu có trong `1_viet/` vì `catalog.ts` ưu tiên file cục bộ trước URL Drive).
-6. **PR-First Publishing (Luôn đi qua nhánh riêng & Pull Request)**:
-   - Không tự ý push trực tiếp vào nhánh `main` của `dhamma_content`. Mọi xuất bản tự động tạo nhánh `feat/viet-tts-...`, chạy kiểm tra sạch và mở PR để GitHub Actions (`npm run verify`) xác nhận trước khi hợp nhất.
+   - Với mọi bài dài (`60–90 phút`, `20–30 MB`) hoặc chạy hàng loạt nhiều bài: **bắt buộc** đẩy file MP3 lên Google Drive công khai và cập nhật `externalAudioUrls.viet` trong `public/content/archive.json` (đồng thời xóa file mẫu tạm nếu có trong `1_viet/` vì `catalog.ts` ưu tiên file cục bộ trước URL Drive).
+6. **PR-First Publishing & Chế Độ Auto-Loop Push Thẳng `main` (`AUTO_PUBLISH_TARGET="main"`)**:
+   - Mặc định ưu tiên đi qua nhánh riêng `feat/viet-tts-...` & Pull Request để GitHub Actions (`npm run verify`) xác nhận.
+   - **Chế độ Colab Auto-Loop không cần canh tay (`AUTO_PUBLISH_TARGET="main"`):** Chỉ được phép push thẳng từng bài lên `main` khi maintainer chọn trực tiếp trên Colab và mỗi bài **đã vượt qua 100% cổng kiểm tra**: `audit_pronunciation_paragraphs` sạch + `qa_audio` đạt chuẩn + khớp 100% số đoạn/chunk + Zero-Gmail-Leak + xác minh Drive URL trả về `HTTP 200/206` (kèm auto `git pull --rebase` trước/khi push).
 
 ---
 

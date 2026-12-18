@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .common import (
     PALI_DIACRITIC_RE,
     REPO_ROOT,
+    TALK_NUMBER_PREFIXED_RE,
     assert_zero_gmail_leak,
     discover_pending_talks,
     discover_talk_transcript,
@@ -244,6 +245,53 @@ def validate_prepared_paragraphs(paragraphs: List[str]) -> Tuple[int, List[str]]
         for match in re.findall(r"<en>.*?</en>", normed):
             en_spans.append(match)
     return leftover_pali, en_spans
+
+
+_SUSPICIOUS_TTS_TOKEN_RE = re.compile(
+    r"(?i)(?<!\w)(?:sayadaw\w*|sa\s+ya\s+đo\w*|ya)(?!\w)"
+)
+
+
+def audit_pronunciation_paragraphs(paragraphs: List[str]) -> Dict[str, Any]:
+    """Audit spoken paragraphs for leftover Pali, unconverted X.YYY numbers, <en> spans, and suspicious syllables."""
+    leftover_pali = 0
+    unconverted_talk_numbers: List[str] = []
+    suspicious_tokens: List[str] = []
+    seen_suspicious: set[str] = set()
+    en_spans: List[str] = []
+
+    norm = None
+    try:
+        from sea_g2p import Normalizer
+
+        norm = Normalizer(lang="vi")
+    except ModuleNotFoundError:
+        norm = None
+
+    for para in paragraphs:
+        if PALI_DIACRITIC_RE.search(para):
+            leftover_pali += 1
+        for num_match in TALK_NUMBER_PREFIXED_RE.finditer(para):
+            unconverted_talk_numbers.append(num_match.group(0).strip())
+        for tok_match in _SUSPICIOUS_TTS_TOKEN_RE.finditer(para):
+            tok = tok_match.group(0).strip()
+            low = tok.lower()
+            if low not in seen_suspicious and len(suspicious_tokens) < 10:
+                seen_suspicious.add(low)
+                suspicious_tokens.append(tok)
+        if norm is not None:
+            normed = norm.normalize(para, punc_norm=True)
+            for match in re.findall(r"<en>.*?</en>", normed):
+                en_spans.append(match)
+
+    title_preview = paragraphs[0][:140] if paragraphs else ""
+    return {
+        "leftover_pali": leftover_pali,
+        "unconverted_talk_numbers": unconverted_talk_numbers,
+        "en_spans": en_spans,
+        "suspicious_tokens": suspicious_tokens,
+        "title_preview": title_preview,
+    }
 
 
 def trim_and_fade_audio(
