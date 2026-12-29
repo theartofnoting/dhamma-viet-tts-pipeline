@@ -1,0 +1,19 @@
+# training/
+
+Mã huấn luyện và đánh giá mô hình. Hiện có nhận dạng giọng nói (ASR) tiếng Miến cho pháp thoại, ở giai đoạn thử nghiệm.
+
+**Repo này đang công khai.** Không commit audio, bản chép lời, nhãn, dự đoán, adapter/checkpoint, file log hay bundle dữ liệu vào đây. Giữ chúng trong Drive riêng.
+
+| Notebook (`asr-burmese/`) | Nội dung | Trạng thái |
+| --- | --- | --- |
+| `AON_Burmese_ASR_Optimized.ipynb` | So các bản Whisper, fine-tune LoRA, chọn theo dev rồi mới chấm test | Bản nháp đầu; bản đã chạy trên Colab có chỉnh sửa thêm, chưa đưa vào đây |
+| `AON_TinyASR_Burmese.ipynb` | Chạy thử [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), sau đó fine-tune | Chưa chạy trên Colab |
+
+Cả hai cần bundle dữ liệu riêng tư tải vào `/content`; không có trong repo.
+
+## Quy tắc đánh giá
+
+- Chọn model, epoch và cách decode chỉ trên dev. Test đóng băng, chỉ để báo cáo.
+- Train/dev/test tách theo bài giảng, không trùng nhau.
+- Nhãn do máy hỗ trợ tạo thì CER chỉ là mức khớp với nhãn, không phải độ chính xác so với người nghe chép.
+- Kết quả thử nghiệm không tự động được dùng để xuất bản.

@@ -18,7 +18,8 @@ dhamma-viet-tts-pipeline/
 ├── pipeline/                     # Gói Python sản xuất (chunking, SHA-256 cache, QA, Drive/GitHub publish)
 ├── scripts/                      # Cài đặt một lệnh cho macOS/Linux (setup_local.sh) & Windows (setup_local.ps1)
 ├── colab/                        # Notebook Google Colab T4 GPU (Phase 2)
-└── tests/                        # Unit test tự động (0 phụ thuộc GPU/mạng)
+├── tests/                        # Unit test tự động (0 phụ thuộc GPU/mạng)
+└── training/                     # Notebook thử nghiệm ASR tiếng Miến (xem training/README.md)
 ```
 
 ## Chạy nhanh trên Laptop Local
