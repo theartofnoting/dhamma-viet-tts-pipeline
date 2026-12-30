@@ -44,7 +44,7 @@ def glossary_map(path):
             require(rows.fieldnames is not None,"Empty glossary CSV")
             names={unicodedata.normalize("NFC",k.strip()).casefold():k for k in rows.fieldnames}
             a=next((names[k] for k in ("pali","pāli","term","pali_term") if k in names),None)
-            b=next((names[k] for k in ("vi","vietnamese","translation_vi","vietnamese_meaning","vi_meaning") if k in names),None)
+            b=next((names[k] for k in ("vi","vietnamese","translation_vi","vietnamese_meaning","vi_meaning","target_term") if k in names),None)
             require(a and b,"CSV glossary must declare supported Pali/VI headers")
             v={}
             for row in rows:
