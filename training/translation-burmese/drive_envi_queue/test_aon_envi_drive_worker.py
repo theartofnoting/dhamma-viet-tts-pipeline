@@ -16,6 +16,7 @@ def response(j,tier="flex",text=None):
 class TestQueue(unittest.TestCase):
     def setUp(self):
         configure_budget("1000","130000","150000","27000")
+        configure_inference("HIGH",28000)
         self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name);self.calls=[];self.j=make_job();self.gen=response(self.j)
         def fake(url,b,timeout):
             self.calls.append((url,b))
@@ -223,6 +224,33 @@ class TestQueue(unittest.TestCase):
             return r
         self.w.post=date_changes
         with self.assertRaises(ValueError):self.w.run(AUTH,preflight_only=False)
+        self.assertEqual(len(self.calls),1)
+    def test_explicit_medium_flex_budget_and_receipt(self):
+        configure_inference("MEDIUM",20000)
+        r=self.w.run(AUTH,preflight_only=False)[0]
+        self.assertEqual(r["status"],"VI_TEXT_DRAFT_HOLD")
+        req=self.calls[-1][1]
+        self.assertEqual(req["serviceTier"],"flex")
+        self.assertEqual(req["generationConfig"]["thinkingConfig"]["thinkingLevel"],"MEDIUM")
+        self.assertEqual(req["generationConfig"]["maxOutputTokens"],20000)
+        self.assertEqual(r["preflight"]["thinking_level"],"MEDIUM")
+        self.assertEqual(r["preflight"]["service_tier"],"flex")
+        self.assertEqual(Decimal(r["preflight"]["conservative_reserved_vnd"]),price(100,20000,"unknown"))
+    def test_reject_unapproved_thinking_cap(self):
+        for level,cap in [("LOW",20000),("MEDIUM",28000),("HIGH",20000),("STANDARD",20000)]:
+            with self.assertRaises(ValueError):configure_inference(level,cap)
+        self.assertEqual(request_body(self.j)["generationConfig"]["thinkingConfig"]["thinkingLevel"],"HIGH")
+        self.assertEqual(request_body(self.j)["generationConfig"]["maxOutputTokens"],28000)
+    def test_prior_output_hold_counts_against_medium_budget(self):
+        n="JOB_1.099_P001-P001_abcdefgh1234.json"
+        write(self.w.state/n,{"job_name":n,"talk":"1.099","ids":["P001"],"status":"OUTPUT_HOLD","amount_vnd":"129999"})
+        configure_inference("MEDIUM",20000)
+        with self.assertRaises(ValueError):self.w.run(AUTH,preflight_only=False)
+        self.assertEqual(len(self.calls),1)
+    def test_level_change_after_preflight_blocked(self):
+        R=self.w.preflight(self.p,self.j)
+        configure_inference("MEDIUM",20000)
+        with self.assertRaises(ValueError):self.w.one(self.p,self.j,R)
         self.assertEqual(len(self.calls),1)
     def test_no_authorization(self):
         with self.assertRaises(ValueError):self.w.run(preflight_only=False)
