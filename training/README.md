@@ -2,7 +2,7 @@
 
 Mã huấn luyện và đánh giá mô hình cho pháp thoại tiếng Miến: nhận dạng giọng nói (ASR) và dịch sang Việt/Anh. Đang thử nghiệm.
 
-**Repo này đang công khai.** Không commit audio, bản chép lời, nhãn, dự đoán, adapter/checkpoint, file log hay bundle dữ liệu vào đây. Giữ chúng trong Drive riêng.
+**Repo này đang công khai.** Không commit audio, bản chép lời, nhãn, dự đoán, adapter/checkpoint, file log hay bundle dữ liệu vào đây. Giữ chúng trong Drive riêng. Ngoại lệ do chủ repo quyết định: [`data/1.032/`](data/1.032/).
 
 | Notebook (`asr-burmese/`) | Nội dung | Trạng thái |
 | --- | --- | --- |
