@@ -206,11 +206,18 @@ class Worker:
         try:self.lock.mkdir()
         except FileExistsError:raise RuntimeError("Worker lock exists; do not remove until reconciliation")
         try:
-            jobs=self.validate_all();l=self.receipts()
-            pending=[(p,j) for p,j in jobs if p.name not in l]
-            if expected_job:pending=[(p,j) for p,j in pending if p.name==expected_job];require(len(pending)==1,"Expected exact pilot not pending")
             records=[]
-            for p,j in pending[:max_jobs]:
+            # Rescan once between actual jobs (including manifests arriving during
+            # provider processing). No polling or waiting when the queue is empty.
+            # A pinned pilot is always exactly one job, regardless of max_jobs.
+            for _ in range(1 if expected_job else max_jobs):
+                jobs=self.validate_all();l=self.receipts()
+                pending=[(p,j) for p,j in jobs if p.name not in l]
+                if expected_job:
+                    pending=[(p,j) for p,j in pending if p.name==expected_job]
+                    require(len(pending)==1,"Expected exact pilot not pending")
+                if not pending:break
+                p,j=pending[0]
                 R=self.preflight(p,j);records.append(R)
                 if preflight_only:break
                 r=self.one(p,j,R);records[-1]=r
