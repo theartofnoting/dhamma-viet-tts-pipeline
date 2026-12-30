@@ -2,7 +2,7 @@
 import tempfile,unittest
 from pathlib import Path
 from aon_envi_drive_worker import sha,read,write
-from aon_envi_enqueue import build
+from aon_envi_enqueue import build,glossary_map
 class TestEnqueue(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.root=Path(self.tmp.name)
@@ -73,4 +73,8 @@ class TestEnqueue(unittest.TestCase):
         m=self.create(privacy=("P004",),bare=True);m["excluded_privacy_ids"]=[];m["eligible_ids"].append("P004")
         with self.assertRaises(ValueError):self.run_build(m)
         self.assertEqual(list((self.q/"queue").glob("*.json")),[])
+    def test_canonical_pali_target_term_headers(self):
+        p=self.root/"synthetic_pali_to_vietnamese.csv"
+        p.write_text("pali,target_term\nsati,niệm\n",encoding="utf-8")
+        self.assertEqual(glossary_map(p),{"sati":"niệm"})
 if __name__=="__main__":unittest.main(verbosity=2)
