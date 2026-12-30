@@ -4,7 +4,7 @@ An arriving source file is NOT approval. Require a separate reviewed manifest.
 """
 from pathlib import Path
 import argparse, csv, hashlib, json, re, unicodedata
-from aon_envi_drive_worker import canonical,job_name,job_validate,marker_counts,markers,read,require,sha,structure,target_structure,write
+from aon_envi_drive_worker import canonical,job_name,job_validate,marker_counts,markers,mask_marker_runs,original_source,read,require,sha,structure,target_structure,write
 ID=re.compile(r"P\d{3}")
 H=re.compile(r"(?m)^(?:\[(P\d{3}) (EN|END)\]|(P\d{3}) (EN|END))[ \t]*\r?$")
 def id_list(value,label):
@@ -69,7 +69,7 @@ def existing(root,talk):
     for p in sorted(queue.glob("JOB_*.json")):
         j=job_validate(read(p));require(p.name==job_name(j),"Queue filename mismatch")
         if j["talk"]!=talk:continue
-        for x in parse_export(j["source_text"],j.get("marker_style","BRACKET")):
+        for x in parse_export(original_source(j),j.get("marker_style","BRACKET")):
             i=x["id"];require(i not in occupied,"Existing overlapping queue items")
             occupied[i]=p.name;source_by_id[i]=x["source"]
     history={}
@@ -133,8 +133,11 @@ def build(manifest,source_root,queue_root,glossary,group_size=3,commit=False):
         for ids in groups:
             a,b=exact[ids[0]],exact[ids[-1]];s=raws[a["file"]][a["start"]:b["end"]]
             style=a["style"];u,r=marker_counts(s,style=="BARE_PROVIDER")
-            j={"schema":1,"task":"EN_TO_VI","talk":talk,"ids":ids,"source_sha256":sha(s.encode("utf-8")),"source_text":s,"marker_style":style,
-               "glossary_vi":context_glossary(s,glossary),"expected_uncertain":u,"expected_recitation":r}
+            sanitized,mp=mask_marker_runs(s)
+            j={"schema":1,"task":"EN_TO_VI","talk":talk,"ids":ids,"source_sha256":sha(sanitized.encode("utf-8")),"source_text":sanitized,"marker_style":style,
+               "glossary_vi":context_glossary(sanitized,glossary),"expected_uncertain":u,"expected_recitation":r}
+            if mp:
+                j["original_source_sha256"]=sha(s.encode("utf-8"));j["marker_map"]=mp
             # A bare privacy label may appear inline in provider exports.
             require(re.search(r"(?mi)(?:\bPRIVACY\s*[:—-]|\bPRIVATE\s+(?:REVIEW|REPORT)\b)",s) is None,"Possible privacy marker in eligible source; hold")
             if style=="BARE_PROVIDER":
@@ -150,7 +153,7 @@ def build(manifest,source_root,queue_root,glossary,group_size=3,commit=False):
                 write(p,j)
                 require(job_validate(read(p))==j,"Queue write verification failed")
         return {"talk":talk,"staged":len(jobs) if commit else 0,"planned":len(jobs),"skipped_existing_ids":skipped,"excluded_privacy_ids":sorted(privacy),
-                "already_completed_vi_ids":sorted(completed),"jobs":[{"job_name":job_name(j),"source_sha256":j["source_sha256"],"ids":j["ids"]} for j in jobs]}
+                "already_completed_vi_ids":sorted(completed),"jobs":[{"job_name":job_name(j),"source_sha256":j["source_sha256"],"original_source_sha256":j.get("original_source_sha256",j["source_sha256"]),"ids":j["ids"]} for j in jobs]}
     finally:lock.rmdir()
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
