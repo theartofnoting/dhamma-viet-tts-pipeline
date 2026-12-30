@@ -136,6 +136,30 @@ class TestQueue(unittest.TestCase):
     def test_bare_missing_id(self):
         text=self.bare();self.gen=response(self.j,text=text.replace("[P002 VI]","[P009 VI]"))
         self.assertEqual(self.w.run(AUTH,preflight_only=False)[0]["status"],"OUTPUT_HOLD")
+    def test_new_job_arrives_during_generation_and_empty_stops(self):
+        new=make_job("1.002")
+        original=self.w.post
+        generated=[]
+        def arriving(url,body,timeout):
+            if not url.endswith(":generateContent"):return original(url,body,timeout)
+            self.calls.append((url,body))
+            generated.append(url)
+            if len(generated)==1:
+                self.add(new)
+                return response(self.j)
+            return response(new)
+        self.w.post=arriving
+        r=self.w.run(AUTH,max_jobs=10,preflight_only=False)
+        self.assertEqual([x["talk"] for x in r],["1.001","1.002"])
+        self.assertEqual([x["status"] for x in r],["VI_TEXT_DRAFT_HOLD","VI_TEXT_DRAFT_HOLD"])
+        self.assertEqual(len(self.calls),4);self.assertEqual(len(generated),2)
+        self.assertEqual(self.w.run(AUTH,max_jobs=10,preflight_only=False),[])
+        self.assertEqual(len(self.calls),4)
+    def test_pinned_pilot_only_one_despite_new_job(self):
+        new=make_job("1.002");self.add(new)
+        r=self.w.run(AUTH,max_jobs=10,preflight_only=False,expected_job=self.p.name)
+        self.assertEqual(len(r),1);self.assertEqual(len(self.calls),2)
+        self.assertEqual(len(self.w.receipts()),1)
     def test_no_authorization(self):
         with self.assertRaises(ValueError):self.w.run(preflight_only=False)
         self.assertEqual(self.calls,[])
