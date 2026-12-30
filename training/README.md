@@ -1,15 +1,21 @@
 # training/
 
-Mã huấn luyện và đánh giá mô hình. Hiện có nhận dạng giọng nói (ASR) tiếng Miến cho pháp thoại, ở giai đoạn thử nghiệm.
+Mã huấn luyện và đánh giá mô hình cho pháp thoại tiếng Miến: nhận dạng giọng nói (ASR) và dịch sang Việt/Anh. Đang thử nghiệm.
 
 **Repo này đang công khai.** Không commit audio, bản chép lời, nhãn, dự đoán, adapter/checkpoint, file log hay bundle dữ liệu vào đây. Giữ chúng trong Drive riêng.
 
 | Notebook (`asr-burmese/`) | Nội dung | Trạng thái |
 | --- | --- | --- |
 | `AON_Burmese_ASR_Optimized.ipynb` | So các bản Whisper, fine-tune LoRA, chọn theo dev rồi mới chấm test | Bản nháp đầu; bản đã chạy trên Colab có chỉnh sửa thêm, chưa đưa vào đây |
-| `AON_TinyASR_Burmese.ipynb` | Chạy thử [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), sau đó fine-tune | Chưa chạy trên Colab |
+| `AON_TinyASR_Burmese.ipynb` | Chạy thử [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), sau đó fine-tune | Phần A (chạy thử) đã chạy trên Colab; phần B, C chưa |
 
 Cả hai cần bundle dữ liệu riêng tư tải vào `/content`; không có trong repo.
+
+| Notebook (`translation-burmese/`) | Nội dung | Trạng thái |
+| --- | --- | --- |
+| `AON_Translation_Compare.ipynb` | So NLLB-200, Hy-MT2, Gemma 4 trên khoảng 40 đoạn khó, xuất phiếu chấm mù | Chưa chạy trên Colab |
+
+Notebook dịch không cần bundle riêng: tự tải văn bản công khai từ `dhamma_content`. Cần GPU T4. Phiếu chấm và khoá giữ ngoài repo.
 
 ## Quy tắc đánh giá
 
