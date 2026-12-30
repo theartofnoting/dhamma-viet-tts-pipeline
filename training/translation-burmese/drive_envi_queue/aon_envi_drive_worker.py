@@ -19,6 +19,13 @@ def configure_budget(prior_vnd,lane_vnd,total_vnd,fx_vnd_per_usd):
         raise ValueError("Invalid reviewed budget; stop")
     PRIOR,LANE_CAP,TOTAL_CAP,FX=prior,lane,total,fx
 MAX_OUTPUT=28000
+THINKING_LEVEL="HIGH"
+def configure_inference(level,output_cap):
+    """Explicit user-approved pairs only; default HIGH unchanged. No Standard."""
+    global THINKING_LEVEL,MAX_OUTPUT
+    if not (type(output_cap) is int and (level,output_cap) in (("HIGH",28000),("MEDIUM",20000))):
+        raise ValueError("Unapproved thinking level/output cap; STOP")
+    THINKING_LEVEL,MAX_OUTPUT=level,output_cap
 AUTH="APPROVED_EXISTING_KEY_BUDGET_REVIEWED_ENVI_ONLY"
 DATE_LIMIT=dt.date(2026,12,31)
 UNSAFE={"RESERVED_SUBMITTING","UNKNOWN_OUTCOME","UNKNOWN_USAGE","TIER_MISMATCH","SYNC_HOLD"}
@@ -158,7 +165,7 @@ def make_prompt(j):
     +bare_rule+"Use only these relevant Pāli-Vietnamese terms as context, not blind replacements:\n"+g+"\nEXACT ENGLISH SOURCE:\n"+j["source_text"])
 def request_body(j):
     return {"contents":[{"role":"user","parts":[{"text":make_prompt(j)}]}],"serviceTier":"flex","store":False,
-            "generationConfig":{"candidateCount":1,"maxOutputTokens":MAX_OUTPUT,"temperature":0.1,"thinkingConfig":{"thinkingLevel":"HIGH","includeThoughts":False}}}
+            "generationConfig":{"candidateCount":1,"maxOutputTokens":MAX_OUTPUT,"temperature":0.1,"thinkingConfig":{"thinkingLevel":THINKING_LEVEL,"includeThoughts":False}}}
 def price(i,o,tier="flex"):
     a,b=(D(".375"),D("1.875")) if tier=="flex" else (D(".75"),D("3.75"))
     return (D(i)*a+D(o)*b)*FX/D(1000000)
@@ -219,12 +226,12 @@ class Worker:
         used=sum((D(r["amount_vnd"]) for r in l.values()),D(0))
         require(used+amount<=min(LANE_CAP,TOTAL_CAP-PRIOR),"Budget HOLD")
         return {"job_name":p.name,"source_sha256":j["source_sha256"],"input_tokens":n,"output_cap_including_thoughts":MAX_OUTPUT,
-            "request_sha256":sha(canonical(b)),"max_flex_vnd":str(price(n,MAX_OUTPUT)),"conservative_reserved_vnd":str(amount),"prior_lane_vnd":str(used)}
+            "request_sha256":sha(canonical(b)),"service_tier":"flex","thinking_level":THINKING_LEVEL,"max_flex_vnd":str(price(n,MAX_OUTPUT)),"conservative_reserved_vnd":str(amount),"prior_lane_vnd":str(used)}
     def one(self,p,j,R):
         # Called under single-runtime lock; validation and reservation precede actual generation.
         require(self.now()<=DATE_LIMIT,"Price window expired after count; stop")
         j2=job_validate(read(p));require(canonical(j2)==canonical(j),"Job changed after count")
-        b=request_body(j);require(R["job_name"]==p.name and R["source_sha256"]==j["source_sha256"] and R["request_sha256"]==sha(canonical(b)),"Preflight mismatch")
+        b=request_body(j);require(R["job_name"]==p.name and R["source_sha256"]==j["source_sha256"] and R["request_sha256"]==sha(canonical(b)) and R.get("service_tier")=="flex" and R.get("thinking_level")==THINKING_LEVEL and R.get("output_cap_including_thoughts")==MAX_OUTPUT,"Preflight mismatch or unapproved configuration")
         l=self.receipts();require(p.name not in l and not any(r["status"] in UNSAFE or r["status"].startswith("HTTP_HOLD") for r in l.values()),"Earlier attempt/HOLD")
         self.check_ids_history(j,p,l)
         reserve=D(R["conservative_reserved_vnd"]);require(reserve==price(R["input_tokens"],MAX_OUTPUT,"unknown"),"Bad reserve")
