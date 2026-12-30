@@ -160,6 +160,70 @@ class TestQueue(unittest.TestCase):
         r=self.w.run(AUTH,max_jobs=10,preflight_only=False,expected_job=self.p.name)
         self.assertEqual(len(r),1);self.assertEqual(len(self.calls),2)
         self.assertEqual(len(self.w.receipts()),1)
+    def masked(self):
+        self.p.unlink()
+        j=make_job();raw=j["source_text"].replace("[not verified]","[not verified မြန်မာ]",1)
+        sanitized,mp=mask_marker_runs(raw)
+        j.update(source_text=sanitized,source_sha256=sha(sanitized.encode()),original_source_sha256=sha(raw.encode()),marker_map=mp)
+        self.j=j;self.p=self.add(j)
+        return raw
+    def test_myanmar_marker_roundtrip_no_raw_api(self):
+        raw=self.masked();self.gen=response(self.j)
+        r=self.w.run(AUTH,preflight_only=False)[0]
+        self.assertEqual(r["status"],"VI_TEXT_DRAFT_HOLD")
+        self.assertTrue(r["qa"]["masked_markers_restored_exact"])
+        self.assertEqual(original_source(self.j),raw)
+        for _,body in self.calls:
+            self.assertIsNone(MYANMAR_RUN.search(json.dumps(body,ensure_ascii=False)))
+            self.assertNotIn("marker_map",json.dumps(body))
+        result=read(next((self.path/"results").glob("*_VI_PRIVATE.json")))
+        self.assertIn("မြန်မာ",result["text"])
+        self.assertEqual(result["original_source_sha256"],sha(raw.encode()))
+    def test_tampered_map_source_identity(self):
+        self.masked();self.j["marker_map"]["__AON_MRK_0001__"]="က"
+        write(self.p,self.j)
+        with self.assertRaises(ValueError):self.w.run()
+        self.assertEqual(self.calls,[])
+    def test_provider_placeholder_lost(self):
+        self.masked();self.gen=response(self.j,text=vi(self.j).replace("__AON_MRK_0001__",""))
+        self.assertEqual(self.w.run(AUTH,preflight_only=False)[0]["status"],"OUTPUT_HOLD")
+    def test_provider_placeholder_moved(self):
+        self.masked();s=vi(self.j).replace("__AON_MRK_0001__","",1).replace("Một ví dụ trung tính.","Một ví dụ trung tính. __AON_MRK_0001__",1)
+        self.gen=response(self.j,text=s)
+        self.assertEqual(self.w.run(AUTH,preflight_only=False)[0]["status"],"OUTPUT_HOLD")
+    def test_standalone_myanmar_mask_rejected(self):
+        with self.assertRaises(ValueError):mask_marker_runs("Normal prose မြန်မာ [UNCERTAIN: x]")
+    def test_masked_privacy_marker_rejected_before_count(self):
+        self.masked();s=self.j["source_text"].replace("A neutral example.","[PRIVACY: neutral]")
+        raw=restore_masked(s,self.j["marker_map"])
+        self.p.unlink();self.j.update(source_text=s,source_sha256=sha(s.encode()),original_source_sha256=sha(raw.encode()));self.p=self.add(self.j)
+        with self.assertRaises(ValueError):self.w.run()
+        self.assertEqual(self.calls,[])
+    def test_empty_body_with_no_markers(self):
+        j=make_job(ids=("P001",));s="[P001 EN]\nEnglish source prose.\n[P001 END]"
+        self.p.unlink();j.update(source_text=s,source_sha256=sha(s.encode()),expected_uncertain=0,expected_recitation=0);self.j=j;self.p=self.add(j)
+        self.gen=response(j,text="[P001 VI]\n[P001 END]")
+        self.assertEqual(self.w.run(AUTH,preflight_only=False)[0]["status"],"OUTPUT_HOLD")
+    def test_marker_only_when_source_has_prose(self):
+        self.gen=response(self.j,text=vi(self.j).replace("Một ví dụ trung tính. ",""))
+        r=self.w.run(AUTH,preflight_only=False)[0]
+        self.assertEqual(r["status"],"OUTPUT_HOLD");self.assertFalse(r["qa"]["nonmarker_body_present_by_id"])
+    def test_extra_text_outside_blocks(self):
+        self.gen=response(self.j,text="Extra preamble\n"+vi(self.j))
+        self.assertEqual(self.w.run(AUTH,preflight_only=False)[0]["status"],"OUTPUT_HOLD")
+    def test_valid_marker_only_source(self):
+        self.p.unlink();j=make_job(ids=("P001",));s=j["source_text"].replace("A neutral example. ","")
+        j.update(source_text=s,source_sha256=sha(s.encode()));self.j=j;self.p=self.add(j);self.gen=response(j)
+        self.assertEqual(self.w.run(AUTH,preflight_only=False)[0]["status"],"VI_TEXT_DRAFT_HOLD")
+    def test_expiry_crossed_during_count(self):
+        old=self.w.post
+        def date_changes(url,b,timeout):
+            r=old(url,b,timeout)
+            if url.endswith(":countTokens"):self.w.now=lambda:dt.date(2027,1,1)
+            return r
+        self.w.post=date_changes
+        with self.assertRaises(ValueError):self.w.run(AUTH,preflight_only=False)
+        self.assertEqual(len(self.calls),1)
     def test_no_authorization(self):
         with self.assertRaises(ValueError):self.w.run(preflight_only=False)
         self.assertEqual(self.calls,[])
