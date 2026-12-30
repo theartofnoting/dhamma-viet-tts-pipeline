@@ -1,7 +1,7 @@
 """Synthetic enqueue tests: no API, no real user data."""
 import tempfile,unittest
 from pathlib import Path
-from aon_envi_drive_worker import sha,read,write
+from aon_envi_drive_worker import sha,read,write,original_source,MYANMAR_RUN
 from aon_envi_enqueue import build,glossary_map
 class TestEnqueue(unittest.TestCase):
     def setUp(self):
@@ -77,4 +77,15 @@ class TestEnqueue(unittest.TestCase):
         p=self.root/"synthetic_pali_to_vietnamese.csv"
         p.write_text("pali,target_term\nsati,niệm\n",encoding="utf-8")
         self.assertEqual(glossary_map(p),{"sati":"niệm"})
+    def test_enqueue_reversible_masked_marker_source_and_duplicate(self):
+        m=self.create(("P001","P002"));p=self.src/"reviewed_en.txt";raw=p.read_text().replace("[UNCERTAIN: neutral]","[UNCERTAIN: မြန်မာ neutral]",1)
+        p.write_bytes(raw.encode());m["sources"][0]["sha256"]=sha(p.read_bytes())
+        r=self.run_build(m);self.assertEqual(r["staged"],1)
+        j=read(next((self.q/"queue").glob("*.json")));self.assertIsNone(MYANMAR_RUN.search(j["source_text"]))
+        self.assertIn("မြန်မာ",original_source(j));self.assertEqual(sha(original_source(j).encode()),j["original_source_sha256"])
+        self.assertEqual(self.run_build(m)["staged"],0)
+    def test_enqueue_unmasked_myanmar_outside_marker(self):
+        m=self.create();p=self.src/"reviewed_en.txt";p.write_bytes(p.read_bytes().replace(b"Dhamma and sati.","မြန်မာ".encode(),1));m["sources"][0]["sha256"]=sha(p.read_bytes())
+        with self.assertRaises(ValueError):self.run_build(m)
+        self.assertEqual(list((self.q/"queue").glob("*.json")),[])
 if __name__=="__main__":unittest.main(verbosity=2)
