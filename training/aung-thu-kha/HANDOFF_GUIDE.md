@@ -7,7 +7,7 @@
 1. Clone repo này ở `main`; thư mục code là `training/aung-thu-kha/`. Không đưa audio, RAW, đoạn dịch riêng tư, ID Drive, key, phiếu rà hoặc thông tin tài khoản vào repo công khai.
 2. Trong Drive dự án đã được cấp quyền, tìm **AON_START_HERE_PRIVATE.md**, **AON_HANDOFF_LIVE_PRIVATE.csv**, **AON_FOCUSED_UNCERTAIN_QUEUE_PRIVATE.csv** (ba file có tên chính xác này trong thư mục đánh giá riêng tư). File START_HERE có link nguồn/biên nhận/pin cụ thể và các việc tiếp theo. CSV hợp nhất có một dòng mỗi bài và một dòng mỗi task; queue focus chỉ chứa các điểm chưa rõ. Nếu không có quyền, báo tên artifact, không tự yêu cầu mở công khai hoặc truy cập thông tin riêng khác.
 3. Mở bảng `AON Gemini Task Ledger PRIVATE 2026-12-31`, tab `TASKS`, `TALK_REVIEW`, `SPAN_QUEUE`. Live ledger là SSOT; snapshot có timestamp, không được ghi đè kết quả mới bằng snapshot cũ. `task_key` + talk ID + Pxxx là identity; số hàng chỉ là locator. Đọc lại owner, scope, status, input pin và output trước khi claim. Một task chỉ một worker; không rà lại task đã hoàn thành trừ lỗi cụ thể.
-4. `HANDOFF_STATUS_PUBLIC.csv` là **tóm tắt tiến độ ban đầu**, không phải task ledger hay chứng cứ đạt. Người tiếp quản luôn đọc file riêng mới nhất.
+4. `HANDOFF_STATUS_PUBLIC.md` là **tóm tắt tiến độ ban đầu**, không phải task ledger hay chứng cứ đạt. Người tiếp quản luôn đọc file riêng mới nhất.
 
 ## 2. Khi agent báo “không tìm thấy”
 
