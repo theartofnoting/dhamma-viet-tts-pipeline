@@ -1,0 +1,19 @@
+{
+  "name": "dhamma-talks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "translate": "tsx translate-talks.ts",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test *.test.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "dotenv": "^17.2.3",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^7.0.2"
+  }
+}

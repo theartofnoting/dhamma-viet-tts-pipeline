@@ -51,3 +51,4 @@ training/**/data/
 # Books (Node tools)
 node_modules/
 books/review/results/*/parts/
+talks/.resume/

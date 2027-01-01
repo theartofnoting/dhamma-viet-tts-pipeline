@@ -9,6 +9,8 @@ Bạn (AI Agent hoặc người vận hành) phải đọc tệp này **trước
 - **Kho Giải Pháp Riêng Tư (`theartofnoting/dhamma-viet-tts-pipeline`)**: Chứa mã nguồn pipeline Python, từ điển phát âm Pāli/Miến (`dictionaries/`), quy trình kiểm định âm thanh (`pipeline/qa_audio.py`), bộ kỹ năng (`skills/`), trình cài đặt máy cá nhân (`scripts/`) và Notebook Google Colab GPU (`colab/Dhamma_Viet_TTS_Colab.ipynb`).
 - **Kho Web Công Khai (`theartofnoting/dhamma_content`)**: Kho chứa trang web tĩnh GitHub Pages (`theartofnoting.com`). Pipeline đọc bản chép lời `*_viet.txt` từ kho này, kiểm tra từ điển SSOT, tổng hợp giọng đọc, kiểm định chất lượng và gửi **Pull Request** cập nhật file audio/metadata.
 
+**Chia việc (chủ trang quyết định 1/1/2027):** mọi việc **dịch và kiểm tra bản dịch** làm ở kho này (`talks/`, `books/`). Việc tạo **giọng đọc** bằng Gemini ở lại `dhamma_content`. Không thêm script dịch vào `dhamma_content`.
+
 ---
 
 ## 2. Sáu Nguyên Tắc Vận Hành Bắt Buộc (Golden Rules)
@@ -43,6 +45,7 @@ Bạn (AI Agent hoặc người vận hành) phải đọc tệp này **trước
 | Chạy tạo giọng nói tiếng Việt trên Laptop hoặc Colab GPU | [`skills/cit-viet-tts-synthesis/SKILL.md`](skills/cit-viet-tts-synthesis/SKILL.md) | [`pipeline/cit_tts_engine.py`](pipeline/cit_tts_engine.py), [`pipeline/run_pipeline.py`](pipeline/run_pipeline.py), [`colab/Dhamma_Viet_TTS_Colab.ipynb`](colab/Dhamma_Viet_TTS_Colab.ipynb) |
 | Kiểm định chất lượng file MP3 (`ffprobe`, loudness, cắt clip 30s) | [`skills/audio-quality-audit/SKILL.md`](skills/audio-quality-audit/SKILL.md) | [`pipeline/qa_audio.py`](pipeline/qa_audio.py) |
 | Xuất bản file MP3 qua Drive URL hoặc Repo + mở PR lên GitHub | [`skills/github-drive-publish/SKILL.md`](skills/github-drive-publish/SKILL.md) | [`pipeline/publish_to_github.py`](pipeline/publish_to_github.py) |
+| Chép lời tiếng Miến và dịch pháp thoại sang Anh/Việt | [`skills/talk-translation/SKILL.md`](skills/talk-translation/SKILL.md) | [`talks/`](talks) |
 | Dịch sách Anh → Việt bằng Gemini batch (**tốn tiền**, cần chủ trang đồng ý) | [`skills/book-translation/SKILL.md`](skills/book-translation/SKILL.md) | [`books/import/`](books/import), [`books/translate/`](books/translate) |
 | Dò lỗi chữ trong sách bằng quy tắc (miễn phí) | [`books/README.md`](books/README.md) | [`books/check/`](books/check) |
 | Đọc đối chiếu bản dịch sách, sửa chỗ đã duyệt | [`skills/book-translation-review/SKILL.md`](skills/book-translation-review/SKILL.md) | [`books/review/`](books/review) |
