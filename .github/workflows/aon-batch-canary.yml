@@ -26,17 +26,14 @@ jobs:
         run: |
           python -m unittest discover -s training/translation-burmese/flash_audio_review -p test_aon_batch_canary.py -v
           python training/aung-thu-kha/check_repo_hygiene.py
-      - name: One synthetic paid Batch canary or poll existing job
+      - name: Poll the one already accepted Batch job (no submit)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          AUTHORIZED_INITIAL_PUSH: ${{ github.event_name == 'push' && github.event.before == 'ba256f00b16e564ce34e9fe3f712aa446c93d064' && github.run_attempt == 1 }}
+          AON_EXPECTED_JOB_FINGERPRINT: "1538c15a4765b59423155b32e71bbe604a3dbc6878599b26bec7ce4cae7441a5"
         shell: bash
         run: |
           set -euo pipefail
           args=(--out "$RUNNER_TEMP/aon-batch-canary" --poll-seconds 1200)
-          if [ "$AUTHORIZED_INITIAL_PUSH" = "true" ]; then
-            args+=(--submit)
-          fi
           python training/translation-burmese/flash_audio_review/aon_batch_canary.py "${args[@]}"
       - name: Preserve synthetic receipt (no private source or credential)
         if: always()

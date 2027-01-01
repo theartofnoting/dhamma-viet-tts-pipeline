@@ -1,4 +1,5 @@
 import json
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,20 @@ def good():
         }}]}}}}
 
 class BatchCanaryTests(unittest.TestCase):
+    def setUp(self):
+        # Do not mix mocked receipts with the actual provider receipt in CI logs.
+        quiet = patch('sys.stdout', io.StringIO())
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def test_rest_state_and_real_response_shape(self):
+        x = good()
+        x['metadata']['state'] = 'BATCH_STATE_SUCCEEDED'
+        self.assertEqual(q.batch_state(x), 'JOB_STATE_SUCCEEDED')
+        self.assertEqual(q.validate_result(x)['prompt_tokens'], 100)
+        self.assertEqual(q.batch_state({'metadata': {'state': 'BATCH_STATE_PENDING'}}), 'JOB_STATE_PENDING')
+        self.assertEqual(q.batch_state({'state': 'BATCH_STATE_RUNNING'}), 'JOB_STATE_RUNNING')
+
     def test_exactly_one_batch_request_and_no_flex_fallback(self):
         _, body = q.payload()
         items = body["batch"]["inputConfig"]["requests"]["requests"]
