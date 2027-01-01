@@ -1,7 +1,0 @@
-as_of_ict,metric,count,meaning
-2027-01-01 10:57,inventory_talks,175,Live ledger talk records
-2027-01-01 10:57,task_records,72,Live ledger task records
-2027-01-01 10:57,raw_recovered_exact,32,Former inaccessible sources recovered from exact backup; not audio-certified
-2027-01-01 10:57,raw_recovered_native,26,Exact native text candidates
-2027-01-01 10:57,raw_recovered_provider_index,6,Exact indexed candidates; not native audio certification
-2027-01-01 10:57,preliminary_translation_pairs,25,Backup only; not public release
