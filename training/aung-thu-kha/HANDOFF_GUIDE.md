@@ -41,4 +41,4 @@ Sau **mỗi task**: lưu file và receipt vào thư mục riêng; ghi đúng row
 
 ## Quy trình QA chuẩn và kiểm delta bằng code
 
-Đọc [QA_WORKFLOW_STANDARD.md](QA_WORKFLOW_STANDARD.md) trước khi giao việc; dùng [mẫu CSV](QA_ASSIGNMENT_TEMPLATE.csv), [mẫu biên nhận](QA_RECEIPT_TEMPLATE.json) và [hướng dẫn kiểm delta](EXACT_DELTA_GUIDE.md). Các file mẫu không chứa dữ liệu thật. Chạy verifier sau review độc lập, không đồng nhất structural PASS với chất lượng toàn bài.
+Đọc [QA_WORKFLOW_STANDARD.md](QA_WORKFLOW_STANDARD.md) trước khi giao việc; dùng [mẫu CSV](QA_ASSIGNMENT_example.csv), [mẫu biên nhận](QA_RECEIPT_TEMPLATE.json) và [hướng dẫn kiểm delta](EXACT_DELTA_GUIDE.md). Các file mẫu không chứa dữ liệu thật. Chạy verifier sau review độc lập, không đồng nhất structural PASS với chất lượng toàn bài.

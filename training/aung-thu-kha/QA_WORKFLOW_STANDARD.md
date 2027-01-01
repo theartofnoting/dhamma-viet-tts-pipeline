@@ -18,7 +18,7 @@ vận hành, không phải chứng nhận chất lượng của một bài cụ 
 
 ## 2. Cột giao việc tối thiểu
 
-`QA_ASSIGNMENT_TEMPLATE.csv` là schema mẫu, không chứa bài thật. Sổ live
+`QA_ASSIGNMENT_example.csv` là schema mẫu, không chứa bài thật. Sổ live
 giữ các trường tương đương, không cần tạo bảng thứ hai.
 
 - Identity: task_key, talk_id, owner, scope_spans, held_spans, due_at.
