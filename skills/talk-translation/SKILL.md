@@ -29,6 +29,6 @@ Không có key thì dùng [NotebookLM](../../talks/notebooklm_dhamma_translation
    Hết hạn mức thì chạy lại sau; phần đã xong được giữ trong `talks/.resume/`. Chọn bài bằng `--start 30`, số bài bằng `--max-talks 2`.
 4. Đối chiếu bài với audio gốc theo **ADR-026** của `dhamma_content` và mục 3.5 của playbook. Bản máy chưa đối chiếu thì chưa được đăng.
 5. Trong `dhamma_content`, chạy `npm run dict:sync` và `npm run audit:site`, commit rồi mở pull request. Không tự merge.
-6. Giọng đọc làm ở `dhamma_content`: `npm run drive:voice`.
+6. Giọng đọc (WaveNet) làm ở `dhamma_content`, xem `docs/MAKE_VOICES.md` ở kho đó.
 
 Kho này công khai: không commit audio, bản chép lời hay bản dịch vào đây.

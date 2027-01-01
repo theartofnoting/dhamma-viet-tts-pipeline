@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 /**
  * Writes the Burmese, English and Vietnamese text of a talk into a dhamma_content checkout,
- * one talk at a time. It makes no audio: dhamma_content does that with `npm run drive:voice`.
+ * one talk at a time. It makes no audio: dhamma_content does that with `npm run voices`.
  *
  *   npm run translate -- --dry-run                 show the next talk; no key, no cost
  *   npm run translate                              the next talk without text

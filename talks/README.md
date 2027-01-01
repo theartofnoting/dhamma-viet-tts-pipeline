@@ -1,6 +1,6 @@
 # Pháp thoại: chép lời và dịch
 
-Công cụ ở đây nghe audio tiếng Miến trên Google Drive, chép lời, rồi dịch sang tiếng Anh và tiếng Việt. Kết quả được ghi vào kho [`dhamma_content`](https://github.com/theartofnoting/dhamma_content) đặt cạnh kho này. Ở đây **không tạo giọng đọc**; việc đó là lệnh `npm run drive:voice` của `dhamma_content`.
+Công cụ ở đây nghe audio tiếng Miến trên Google Drive, chép lời, rồi dịch sang tiếng Anh và tiếng Việt. Kết quả được ghi vào kho [`dhamma_content`](https://github.com/theartofnoting/dhamma_content) đặt cạnh kho này. Ở đây **không tạo giọng đọc**; việc đó là lệnh `npm run voices` của `dhamma_content`.
 
 Cách làm từng bước: [`skills/talk-translation/SKILL.md`](../skills/talk-translation/SKILL.md).
 
