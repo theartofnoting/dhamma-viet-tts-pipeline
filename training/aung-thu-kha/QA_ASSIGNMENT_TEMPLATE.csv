@@ -1,1 +1,0 @@
-task_key,talk_id,owner,scope_spans,held_spans,due_at,raw_locator,raw_sha256,en_locator,en_sha256,vi_locator,vi_sha256,audio_locator,audio_sha256,issue_type,exact_anchor,review_instruction,expected_output,stage,reviewer,receipt_locator,candidate_en_sha256,candidate_vi_sha256,text_status,audio_status,timing_status,role_status,rights_status,tts_status,blocker,updated_at
