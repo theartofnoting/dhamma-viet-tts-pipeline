@@ -6,7 +6,7 @@ description: Audit synthesized MP3 files via ffprobe, ffmpeg volumedetect loudne
 # Skill: Automated & Spot-Check Audio Quality Audit
 
 ## When to Use
-- Immediately after synthesizing any MP3 deliverable (`local` or `Colab`), before uploading to Google Drive or opening a GitHub PR.
+- Immediately after synthesizing any MP3 deliverable (`local` or `Colab`), before using the file anywhere else. This repository never publishes audio to the website (see `dhamma_content` `docs/MAKE_VOICES.md`).
 
 ## Checks Executed (`pipeline.qa_audio`)
 1. **Container & Stream Check (`ffprobe`)**:

@@ -17,11 +17,7 @@ flowchart LR
     Synth --> ChunkQA["4. Audio QA từng chunk\n(peak, RMS, gap <= 2.5s, chống lặp)"]
     ChunkQA --> Stitch["5. Nối + Loudnorm -16 LUFS\n-> MP3 mono 24kHz 64kbps"]
     Stitch --> FinalQA["6. QA tổng thể & Clip nghe thử 30s"]
-    FinalQA --> Route{"Bài ngắn <= 5 MB\n& Assets < 750 MB?"}
-    Route -- Có --> RepoPR["Đẩy MP3 vào 1_viet/\n+ Mở PR trên GitHub"]
-    Route -- Không (Bài dài 60-90p) --> DrivePR["Upload MP3 lên Google Drive\n+ Gắn externalAudioUrls.viet vào archive.json qua PR"]
-    RepoPR --> Site["theartofnoting.com\n(GitHub Pages tự deploy)"]
-    DrivePR --> Site
+    FinalQA --> Save["7. Lưu MP3 + timestamps cục bộ hoặc Drive riêng\n(không đăng website)"]
 ```
 
 ---
@@ -84,26 +80,7 @@ Script cài đặt sẽ tự tạo `.venv/`, clone `Cuongyd196/cit-voice-studio`
      --text ../dhamma_content/public/assets/discourses/text/Aung\ Thu\ Kha/1.004_Dhamma_Talk_viet.txt \
      --extract-clips preview_clips/1.004
    ```
-5. **Xuất bản lên GitHub (`dhamma_content`):**
-   - **Cách A — Bài dài qua Google Drive ID (Khuyên dùng):**
-     ```bash
-     .venv/bin/python -m pipeline.publish_to_github \
-       --content-repo ../dhamma_content \
-       --talk 1.001 \
-       --mp3 outputs/1.001_Dhamma_Talk_viet.mp3 \
-       --mode drive \
-       --drive-file-id <GOOGLE_DRIVE_FILE_ID> \
-       --create-pr
-     ```
-   - **Cách B — Bài ngắn (`<= 5 MB`) đẩy thẳng vào repo:**
-     ```bash
-     .venv/bin/python -m pipeline.publish_to_github \
-       --content-repo ../dhamma_content \
-       --talk 1.004 \
-       --mp3 outputs/1.004_Dhamma_Talk_viet.mp3 \
-       --mode repo \
-       --create-pr
-     ```
+5. **Đăng lên website:** không làm ở kho này. Làm theo [`docs/MAKE_VOICES.md`](https://github.com/theartofnoting/dhamma_content/blob/main/docs/MAKE_VOICES.md) của `dhamma_content`.
 
 ---
 
@@ -129,19 +106,12 @@ So sánh trực tiếp với file tham chiếu `make_tts.py`:
     3. **Acoustic QA 4 tầng cho từng chunk (kế thừa từ `make_tts.py`)**: Kiểm tra `dur >= 0.25s`, `peak >= 0.015`, `rms >= 0.0025`, **khoảng lặng chết bên trong `<= 2.5s`**, chống lặp babble (`dur <= max(14, chars*0.25 + 10)`) và chống nuốt chữ (`dur >= chars*0.022`). Sai là tự tạo lại tối đa 3 lần (giảm temperature `0.75 -> 0.65 -> 0.55`).
     4. **Gắn nối chuẩn hóa (`stitch + loudnorm`)**: Cắt khoảng lặng thừa bằng ngưỡng thấp `0.0005` + đệm `80 ms` (để không cụt âm đầu như chữ `s` trong `samādiyāmi`), chèn `200 ms` giữa các câu trong đoạn và `500 ms` giữa các đoạn, xuất MP3 mono 24 kHz 64 kbps chuẩn phát thanh `-16 LUFS`.
 
-### 3.3 Bước 3 — QA Tự động & Chế Độ Auto-Loop Push Thẳng `main` Không Cần Canh Tay
+### 3.3 Bước 3 — QA tự động và lưu kết quả
 - **QA Tự động bằng Code (`0` tốn AI Credit):** Xác minh file MP3 đủ 100% số đoạn/chunk, `ffprobe` báo chuẩn `mp3 / 24000 Hz / mono / 64 kbps`, tổng thời lượng khớp văn bản (~13–16 ký tự/giây), và `volumedetect` chuẩn (`-24 dB` đến `-12 dB`).
-- **Auto-Loop Cuốn Chiếu trên Colab (`AUTO_PUBLISH_TARGET="main"`):** Ngay sau khi xong **từng bài** và vượt qua QA, Cell 5 tự động chọn đường xuất bản (`<= 5 MB` → commit vào repo; `> 5 MB` → upload Google Drive Public + cập nhật `archive.json`) và **push thẳng lên nhánh `main`** (có `git pull --rebase` tự động). Có thể bật `AUTO_PUBLISH_TARGET="pr"` nếu muốn duyệt từng PR, hoặc `"off"` để nghe thử **Cell 6** (3 clip 30s) rồi mới xuất bản ở **Cell 7**.
+- **Lưu kết quả:** Cell 5 lưu MP3 và timestamps vào Google Drive riêng của bạn; **Cell 6** cho nghe thử 3 clip 30s. Notebook không push, không mở PR, không chia sẻ công khai.
 
-### 3.4 Bước 4 — Upload file voice lên GitHub đúng quy trình như thế nào?
-Trang web `theartofnoting.com` có 2 đường cấp audio trong `src/shared/catalog.ts`, kèm giới hạn cứng trong `scripts/audit-site-integrity.ts` (**cảnh báo ở `750 MB`, chặn deploy ở `950 MB`** trong `public/assets/`):
-
-| Loại bài | Dung lượng 1 file MP3 (64 kbps) | Cách đẩy đúng quy trình (`PUBLISH_MODE="auto"`) | Cập nhật metadata |
-| :--- | :--- | :--- | :--- |
-| **Bài ngắn** (`< 10 phút`, ví dụ `1.004`) | `<= 5 MB` | Đẩy trực tiếp vào `public/assets/discourses/audio/Aung Thu Kha/<series>_viet/` | `vietAudio: true` trong file state tương ứng (nếu có) |
-| **Bài dài** (`60–90 phút`, ví dụ `1.001`, `1.002`) | `~25–40 MB / bài` | **Upload lên Google Drive (chia sẻ Public Viewer)** → lấy `fileId` → gắn link `drive.usercontent.google.com/download?id=<FILE_ID>&export=download&confirm=t` | `externalAudioUrls.viet` trong `public/content/archive.json` + xóa bản mẫu tạm (nếu có) trong `1_viet/` + đặt `vietAudio: true` |
-
-> **Cảnh báo quan trọng về `catalog.ts`**: `mergeDiscourseWithMeta()` chỉ dùng `externalAudioUrls.viet` khi **không có file cùng ngôn ngữ trong thư mục repo `1_viet/`**. Do đó, `pipeline/publish_to_github.py` ở chế độ `drive` sẽ **tự động xóa file sample tạm trong `1_viet/`** (nếu tồn tại) để trang web phát đúng bản full trên Google Drive!
+### 3.4 Bước 4 — Đăng lên website
+Không làm ở kho này. Giọng đọc phát hành làm ở `dhamma_content`: xem [`docs/MAKE_VOICES.md`](https://github.com/theartofnoting/dhamma_content/blob/main/docs/MAKE_VOICES.md).
 
 ---
 
@@ -174,5 +144,3 @@ Mỗi khi hoàn tất phiên âm tiếng Miến + dịch tiếng Anh/Việt cho 
   - Do chọn giọng miền Bắc (`Đức Trí`, `Thiền Tâm Đức`, `Anh Khôi`). Giữ nguyên giọng mặc định **`Thái Sơn`** (Nam Bộ).
 - **Colab bị ngắt kết nối (timeout 90 phút hoặc giới hạn T4 hàng ngày) giữa bài 80 phút**:
   - Không mất công chạy lại từ đầu: mở lại Colab, gắn lại Google Drive (Cell 2) và chạy lại Cell 6 — cache SHA-256 trong `MyDrive/dhamma_tts_workspace/cache/` sẽ tự nối tiếp phần còn lại.
-- **Website vẫn phát bản mẫu 2.5 phút dù đã thêm link Drive vào `archive.json`**:
-  - Kiểm tra xem file `*_viet.mp3` cũ vẫn còn nằm trong `public/assets/discourses/audio/Aung Thu Kha/1_viet/` hay không; cần xóa file mẫu cũ khi chuyển sang `externalAudioUrls.viet`.

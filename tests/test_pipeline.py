@@ -38,11 +38,6 @@ from pipeline.common import (
     split_paragraph_for_tts,
     timestamps_path_for_mp3,
 )
-from pipeline.publish_to_github import (
-    extract_drive_file_id,
-    publish_audio,
-    update_pipeline_state,
-)
 from pipeline.qa_audio import audit_mp3_deliverable
 from pipeline.run_pipeline import run_orchestrator
 
@@ -374,7 +369,7 @@ class TestSynthesisHashSkipAndTimestamps(unittest.TestCase):
             self.assertTrue(qa["passed"], qa["issues"])
             self.assertAlmostEqual(qa["audio"]["duration_sec"], ts_data["durationSec"], delta=0.5)
 
-    def test_qa_and_publish_block_truncated_and_subset_deliverables(self) -> None:
+    def test_qa_blocks_truncated_and_subset_deliverables(self) -> None:
         long_transcript = "\n".join(
             f"[0{i}:00] Đây là đoạn pháp thoại số {i} giải thích chi tiết về thực hành chánh niệm và tỉnh giác."
             for i in range(1, 7)
@@ -386,22 +381,6 @@ class TestSynthesisHashSkipAndTimestamps(unittest.TestCase):
             out_dir = tmp_path / "outputs"
             cache_dir = tmp_path / "cache"
             txt_path = self._make_talk_repo(repo, long_transcript)
-
-            # Also add minimal archive.json and state for publish_audio test
-            (repo / "public" / "content").mkdir(parents=True, exist_ok=True)
-            (repo / "public" / "content" / "archive.json").write_text(
-                json.dumps(
-                    {
-                        "discourseMeta": {
-                            "Aung Thu Kha::Aung Thu Kha::1.004": {
-                                "number": "1.004",
-                                "externalAudioUrls": {},
-                            }
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
 
             cfg = copy.deepcopy(load_config())
             tts = _FakeTTS(sample_rate=24000, sec_per_char=0.08)
@@ -426,334 +405,16 @@ class TestSynthesisHashSkipAndTimestamps(unittest.TestCase):
             self.assertIn("truncation", joined)
             self.assertIn("paragraph", joined)
 
-            # publish_audio MUST refuse to publish subset MP3 even if skip_qa=True unless allow_subset=True
-            with self.assertRaises(RuntimeError) as ctx:
-                publish_audio(
-                    content_repo=repo,
-                    talk_id="1.004",
-                    mp3_path=subset_mp3,
-                    mode="drive",
-                    drive_file_id="1AbCdEfGhIjKlMnOpQr",
-                    skip_qa=True,
-                    skip_url_check=True,
-                    create_pr=False,
-                )
-            self.assertIn("subset", str(ctx.exception).lower())
 
-            # With explicit allow_subset=True, publish_audio succeeds
-            res = publish_audio(
-                content_repo=repo,
-                talk_id="1.004",
-                mp3_path=subset_mp3,
-                mode="drive",
-                drive_file_id="1AbCdEfGhIjKlMnOpQr",
-                skip_qa=True,
-                skip_url_check=True,
-                allow_subset=True,
-                create_pr=False,
-            )
-            self.assertEqual(res["talk_id"], "1.004")
-
-
-class TestPublishingWorkflow(unittest.TestCase):
-    def _make_mock_content_repo(
-        self,
-        root: Path,
-        assets_extra_bytes: int = 0,
-        include_talk_1002: bool = False,
-    ) -> tuple[Path, Path]:
-        text_dir = root / "public" / "assets" / "discourses" / "text" / "Aung Thu Kha"
-        audio_dir = root / "public" / "assets" / "discourses" / "audio" / "Aung Thu Kha" / "1_viet"
-        content_dir = root / "public" / "content"
-        training_dir = root / "training"
-        text_dir.mkdir(parents=True, exist_ok=True)
-        audio_dir.mkdir(parents=True, exist_ok=True)
-        content_dir.mkdir(parents=True, exist_ok=True)
-        training_dir.mkdir(parents=True, exist_ok=True)
-
-        (text_dir / "1.001_Dhamma_Talk_viet.txt").write_text(
-            "Số 1.001. Test Talk\n[00:00] Nội dung kiểm thử bài một.\n", encoding="utf-8"
-        )
-        stale_sample = audio_dir / "1.001_Dhamma_Talk_viet.mp3"
-        stale_sample.write_bytes(b"FAKE_SAMPLE_BYTES_1001")
-
-        discourse_meta = {
-            "Aung Thu Kha::Aung Thu Kha::1.001": {
-                "number": "1.001",
-                "externalAudioUrls": {
-                    "burm": "https://drive.usercontent.google.com/download?id=BURM12345678&export=download&confirm=t"
-                },
-            }
-        }
-        talks_state = {
-            "001": {
-                "number": "001",
-                "stages": {"vietTxt": True, "vietAudio": False},
-                "updatedAt": "2026-01-01T00:00:00.000Z",
-                "lastMessage": "Pending",
-            }
-        }
-
-        if include_talk_1002:
-            (text_dir / "1.002_Second_Talk_viet.txt").write_text(
-                "Số 1.002. Second Talk\n[00:00] Nội dung kiểm thử bài hai.\n", encoding="utf-8"
-            )
-            (audio_dir / "1.002_Second_Talk_viet.mp3").write_bytes(b"FAKE_SAMPLE_BYTES_1002")
-            discourse_meta["Aung Thu Kha::Aung Thu Kha::1.002"] = {
-                "number": "1.002",
-                "externalAudioUrls": {
-                    "burm": "https://drive.usercontent.google.com/download?id=BURM87654321&export=download&confirm=t"
-                },
-            }
-            talks_state["002"] = {
-                "number": "002",
-                "stages": {"vietTxt": True, "vietAudio": False},
-                "updatedAt": "2026-01-01T00:00:00.000Z",
-                "lastMessage": "Pending",
-            }
-
-        if assets_extra_bytes > 0:
-            filler = root / "public" / "assets" / "filler.bin"
-            filler.write_bytes(b"\x00")
-            os.truncate(filler, assets_extra_bytes)
-
-        archive = {"discourseMeta": discourse_meta}
-        (content_dir / "archive.json").write_text(json.dumps(archive, indent=2), encoding="utf-8")
-
-        state = {"folderCode": "01", "talks": talks_state}
-        (training_dir / "drive_pipeline_state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-        (training_dir / "pali_viet_tts_dictionary.csv").write_text(
-            "Từ gốc,Cách đọc,Phân biệt hoa thường\nDhamma,đăm ma,không\n", encoding="utf-8"
-        )
-        return stale_sample, root
-
-    def _make_full_sidecar(self, mp3_path: Path, talk_id: str, para_count: int = 2) -> Path:
-        ts_path = timestamps_path_for_mp3(mp3_path)
-        payload = {
-            "schemaVersion": 1,
-            "talkId": talk_id,
-            "contentHash": "a" * 64,
-            "isSubset": False,
-            "segmentsSpec": None,
-            "maxSegments": None,
-            "totalSourceParagraphs": para_count,
-            "expectedParagraphs": para_count,
-            "assembledParagraphs": para_count,
-            "totalChunks": para_count,
-            "assembledChunks": para_count,
-            "durationSec": 12.5,
-            "qaPassed": True,
-            "segments": [
-                {
-                    "paragraphIndex": i,
-                    "originalTimestamp": None if i == 0 else "00:00",
-                    "originalTimestampSec": None if i == 0 else 0.0,
-                    "startSec": float(i * 6),
-                    "endSec": float(i * 6 + 5.5),
-                    "durationSec": 5.5,
-                    "pauseAfterSec": 0.5 if i == 0 else 0.0,
-                    "chunkCount": 1,
-                    "charCount": 30,
-                }
-                for i in range(para_count)
-            ],
-        }
-        ts_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return ts_path
-
-    def test_extract_drive_file_id(self) -> None:
-        self.assertEqual(
-            extract_drive_file_id("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view?usp=sharing"),
-            "1AbCdEfGhIjKlMnOpQr",
-        )
-        self.assertEqual(extract_drive_file_id("1AbCdEfGhIjKlMnOpQr"), "1AbCdEfGhIjKlMnOpQr")
-
-    def test_publish_drive_mode_binds_url_removes_stale_sample_and_copies_timestamps(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            repo = tmp_path / "content"
-            stale_sample, _ = self._make_mock_content_repo(repo)
-            new_mp3 = tmp_path / "1.001_Dhamma_Talk_viet.mp3"
-            new_mp3.write_bytes(b"MP3DATA" * 1000)
-            self._make_full_sidecar(new_mp3, "1.001", para_count=2)
-
-            res = publish_audio(
-                content_repo=repo,
-                talk_id="1.001",
-                mp3_path=new_mp3,
-                mode="drive",
-                drive_file_id="1XyZaBcDeFgHiJkLmNo",
-                skip_qa=True,
-                skip_url_check=True,
-                create_pr=False,
-            )
-            self.assertTrue(res["removed_temp_sample"])
-            self.assertFalse(stale_sample.exists())
-            expected_ts_dest = (
-                repo / "public" / "assets" / "discourses" / "text" / "Aung Thu Kha" / "1.001_Dhamma_Talk_viet.timestamps.json"
-            )
-            self.assertTrue(expected_ts_dest.is_file())
-            self.assertEqual(
-                res["timestamps_repo_path"],
-                "public/assets/discourses/text/Aung Thu Kha/1.001_Dhamma_Talk_viet.timestamps.json",
-            )
-            archive = json.loads((repo / "public" / "content" / "archive.json").read_text(encoding="utf-8"))
-            self.assertEqual(
-                archive["discourseMeta"]["Aung Thu Kha::Aung Thu Kha::1.001"]["externalAudioUrls"]["viet"],
-                "https://drive.usercontent.google.com/download?id=1XyZaBcDeFgHiJkLmNo&export=download&confirm=t",
-            )
-            state = json.loads((repo / "training" / "drive_pipeline_state.json").read_text(encoding="utf-8"))
-            self.assertTrue(state["talks"]["001"]["stages"]["vietAudio"])
-
-    def test_publish_repo_mode_copies_timestamps_and_blocks_over_storage_budget(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            repo = tmp_path / "content"
-            self._make_mock_content_repo(repo)
-            small_mp3 = tmp_path / "1.001_Dhamma_Talk_viet.mp3"
-            small_mp3.write_bytes(b"\x00" * 50_000)
-            self._make_full_sidecar(small_mp3, "1.001", para_count=2)
-
-            res = publish_audio(
-                content_repo=repo,
-                talk_id="1.001",
-                mp3_path=small_mp3,
-                mode="repo",
-                skip_qa=True,
-            )
-            self.assertEqual(
-                res["timestamps_repo_path"],
-                "public/assets/discourses/text/Aung Thu Kha/1.001_Dhamma_Talk_viet.timestamps.json",
-            )
-            self.assertTrue((repo / res["timestamps_repo_path"]).is_file())
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            repo = tmp_path / "content"
-            # Simulate 749.5 MB existing assets -> adding 2 MB breaches 750 MB guard
-            self._make_mock_content_repo(repo, assets_extra_bytes=int(749.5 * 1024 * 1024))
-            mp3 = tmp_path / "medium.mp3"
-            mp3.write_bytes(b"\x00" * (2 * 1024 * 1024))
-
-            with self.assertRaises(RuntimeError) as ctx:
-                publish_audio(
-                    content_repo=repo,
-                    talk_id="1.001",
-                    mp3_path=mp3,
-                    mode="repo",
-                    skip_qa=True,
-                )
-            self.assertIn("750.0 MB", str(ctx.exception))
-
-    def test_sequential_multi_talk_publish_isolates_git_branches_and_excludes_dirty_dict_sync(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            bare_remote = tmp_path / "remote.git"
-            repo = tmp_path / "content"
-            bare_remote.mkdir()
-            repo.mkdir()
-
-            _git(bare_remote, "init", "--bare")
-            _git(repo, "init", "-b", "main")
-            _git(repo, "config", "user.name", "dhamma-tts-bot")
-            _git(repo, "config", "user.email", "dhamma-tts-bot@users.noreply.github.com")
-            _git(repo, "remote", "add", "origin", str(bare_remote))
-
-            self._make_mock_content_repo(repo, include_talk_1002=True)
-            _git(repo, "add", "-A")
-            _git(repo, "commit", "-m", "chore: initial mock content repo")
-            _git(repo, "push", "-u", "origin", "main")
-            main_sha = _git(repo, "rev-parse", "main")
-
-            # Simulate uncommitted working-tree change left over from dictionary sync
-            dict_csv = repo / "training" / "pali_viet_tts_dictionary.csv"
-            dict_csv.write_text(
-                dict_csv.read_text(encoding="utf-8") + "Sangha,săng ga,không\n",
-                encoding="utf-8",
-            )
-
-            mp3_1001 = tmp_path / "1.001_Dhamma_Talk_viet.mp3"
-            mp3_1001.write_bytes(b"MP3_1001" * 1000)
-            self._make_full_sidecar(mp3_1001, "1.001", para_count=2)
-
-            mp3_1002 = tmp_path / "1.002_Second_Talk_viet.mp3"
-            mp3_1002.write_bytes(b"MP3_1002" * 1000)
-            self._make_full_sidecar(mp3_1002, "1.002", para_count=2)
-
-            with (
-                mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fake_test_token_value"}),
-                mock.patch(
-                    "pipeline.publish_to_github._open_pr_with_rest_api",
-                    side_effect=[
-                        "https://github.com/theartofnoting/dhamma_content/pull/101",
-                        "https://github.com/theartofnoting/dhamma_content/pull/102",
-                    ],
-                ) as mock_pr,
-            ):
-                pub1 = publish_audio(
-                    content_repo=repo,
-                    talk_id="1.001",
-                    mp3_path=mp3_1001,
-                    mode="drive",
-                    drive_file_id="1DriveFileIdFor1001",
-                    skip_qa=True,
-                    skip_url_check=True,
-                    create_pr=True,
-                    base_branch="main",
-                )
-                pub2 = publish_audio(
-                    content_repo=repo,
-                    talk_id="1.002",
-                    mp3_path=mp3_1002,
-                    mode="drive",
-                    drive_file_id="1DriveFileIdFor1002",
-                    skip_qa=True,
-                    skip_url_check=True,
-                    create_pr=True,
-                    base_branch="main",
-                )
-
-            self.assertEqual(mock_pr.call_count, 2)
-            self.assertTrue(pub1["removed_temp_sample"])
-            self.assertTrue(pub2["removed_temp_sample"])
-
-            # Working repo must be cleanly back on main
-            self.assertEqual(_git(repo, "rev-parse", "--abbrev-ref", "HEAD"), "main")
-
-            # Both feature branches must branch directly from main (1 commit each, parent == main_sha)
-            self.assertEqual(_git(repo, "rev-parse", "feat/viet-tts-1-001^"), main_sha)
-            self.assertEqual(_git(repo, "rev-parse", "feat/viet-tts-1-002^"), main_sha)
-            self.assertEqual(_git(repo, "rev-list", "--count", "main..feat/viet-tts-1-001"), "1")
-            self.assertEqual(_git(repo, "rev-list", "--count", "main..feat/viet-tts-1-002"), "1")
-
-            files_pr1 = set(_git(repo, "diff", "--name-only", "main..feat/viet-tts-1-001").splitlines())
-            files_pr2 = set(_git(repo, "diff", "--name-only", "main..feat/viet-tts-1-002").splitlines())
-
-            # Neither PR may sweep up the uncommitted dictionary sync file
-            self.assertNotIn("training/pali_viet_tts_dictionary.csv", files_pr1)
-            self.assertNotIn("training/pali_viet_tts_dictionary.csv", files_pr2)
-
-            # PR 1 contains ONLY 1.001 artifacts
-            self.assertIn("public/assets/discourses/audio/Aung Thu Kha/1_viet/1.001_Dhamma_Talk_viet.mp3", files_pr1)
-            self.assertIn("public/assets/discourses/text/Aung Thu Kha/1.001_Dhamma_Talk_viet.timestamps.json", files_pr1)
-            self.assertNotIn("public/assets/discourses/audio/Aung Thu Kha/1_viet/1.002_Second_Talk_viet.mp3", files_pr1)
-            self.assertNotIn("public/assets/discourses/text/Aung Thu Kha/1.002_Second_Talk_viet.timestamps.json", files_pr1)
-
-            # PR 2 contains ONLY 1.002 artifacts (zero carryover from PR 1)
-            self.assertIn("public/assets/discourses/audio/Aung Thu Kha/1_viet/1.002_Second_Talk_viet.mp3", files_pr2)
-            self.assertIn("public/assets/discourses/text/Aung Thu Kha/1.002_Second_Talk_viet.timestamps.json", files_pr2)
-            self.assertNotIn("public/assets/discourses/audio/Aung Thu Kha/1_viet/1.001_Dhamma_Talk_viet.mp3", files_pr2)
-            self.assertNotIn("public/assets/discourses/text/Aung Thu Kha/1.001_Dhamma_Talk_viet.timestamps.json", files_pr2)
-
-            # Verify archive.json inside PR 2 does NOT have PR 1's viet URL
-            archive_pr2 = json.loads(_git(repo, "show", "feat/viet-tts-1-002:public/content/archive.json"))
-            self.assertNotIn("viet", archive_pr2["discourseMeta"]["Aung Thu Kha::Aung Thu Kha::1.001"]["externalAudioUrls"])
-            self.assertIn("1DriveFileIdFor1002", archive_pr2["discourseMeta"]["Aung Thu Kha::Aung Thu Kha::1.002"]["externalAudioUrls"]["viet"])
-
-            # Verify drive_pipeline_state.json inside PR 2 sets 002=True while leaving 001=False
-            state_pr2 = json.loads(_git(repo, "show", "feat/viet-tts-1-002:training/drive_pipeline_state.json"))
-            self.assertFalse(state_pr2["talks"]["001"]["stages"]["vietAudio"])
-            self.assertTrue(state_pr2["talks"]["002"]["stages"]["vietAudio"])
+class TestNoPublishPath(unittest.TestCase):
+    def test_publisher_is_gone_and_nothing_references_it(self) -> None:
+        self.assertFalse((REPO_ROOT / "pipeline" / "publish_to_github.py").exists())
+        for folder, pattern in (("pipeline", "*.py"), ("colab", "*.ipynb"), ("scripts", "*")):
+            for path in (REPO_ROOT / folder).rglob(pattern):
+                if path.is_file() and "__pycache__" not in path.parts:
+                    text = path.read_text(encoding="utf-8")
+                    for banned in ("publish_to_github", "publish_audio", "externalAudioUrls[", "git push"):
+                        self.assertNotIn(banned, text, path.name)
 
 
 class TestColabNotebookStructureAndSyntax(unittest.TestCase):
@@ -767,7 +428,7 @@ class TestColabNotebookStructureAndSyntax(unittest.TestCase):
         nb = json.loads(raw_nb)
         self.assertEqual(nb.get("nbformat"), 4)
         cells = nb.get("cells") or []
-        self.assertGreaterEqual(len(cells), 8)
+        self.assertGreaterEqual(len(cells), 7)
 
         all_code_sources = []
         for idx, cell in enumerate(cells):
@@ -800,8 +461,8 @@ class TestColabNotebookStructureAndSyntax(unittest.TestCase):
 
         combined_code = "\n".join(all_code_sources)
         self.assertIn('TARGET_TALKS = "pending"', combined_code)
-        self.assertIn('PUBLISH_MODE = "auto"', combined_code)
-        self.assertIn('AUTO_PUBLISH_TARGET = "main"', combined_code)
+        for banned in ("publish_audio", "publish_to_github", "AUTO_PUBLISH", "GITHUB_TOKEN", "permissions()", "git push", '"push"'):
+            self.assertNotIn(banned, combined_code)
         self.assertIn('CACHE_DIR = DRIVE_WORKSPACE / "cache"', combined_code)
         self.assertNotIn("segments_spec=", combined_code)
         self.assertNotIn("max_segments=", combined_code)
@@ -947,100 +608,7 @@ class TestPronunciationAndAutoLoop(unittest.TestCase):
                 ["4.001", "2.001", "001", "1.003"],
             )
 
-    def test_update_pipeline_state_does_not_leak_folder4_into_folder1(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            (repo / "training").mkdir(parents=True)
-            f1_path = repo / "training" / "drive_pipeline_state.json"
-            f4_path = repo / "training" / "drive_folder_04_state.json"
-            f1_orig = {
-                "folderCode": "01",
-                "talks": {"001": {"number": "001", "stages": {"vietAudio": False}, "lastMessage": "orig_f1"}},
-            }
-            f4_orig = {
-                "folderCode": "04",
-                "talks": {"001": {"number": "001", "stages": {"vietAudio": False}, "lastMessage": "orig_f4"}},
-            }
-            f1_path.write_text(json.dumps(f1_orig), encoding="utf-8")
-            f4_path.write_text(json.dumps(f4_orig), encoding="utf-8")
-
-            updated_path = update_pipeline_state(repo, "4.001", "f4 updated")
-            self.assertEqual(updated_path, f4_path)
-
-            f1_after = json.loads(f1_path.read_text(encoding="utf-8"))
-            f4_after = json.loads(f4_path.read_text(encoding="utf-8"))
-            self.assertEqual(f1_after, f1_orig)
-            self.assertTrue(f4_after["talks"]["001"]["stages"]["vietAudio"])
-            self.assertEqual(f4_after["talks"]["001"]["lastMessage"], "f4 updated")
-
-    def test_publish_audio_auto_mode_pushes_to_bare_remote_main(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            bare_remote = tmp_path / "remote.git"
-            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare_remote)], check=True, capture_output=True)
-
-            seed_repo = tmp_path / "seed"
-            subprocess.run(["git", "clone", str(bare_remote), str(seed_repo)], check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(seed_repo), "config", "user.name", "Test Runner"], check=True)
-            subprocess.run(["git", "-C", str(seed_repo), "config", "user.email", "runner@example.invalid"], check=True)
-
-            text_dir = seed_repo / "public" / "assets" / "discourses" / "text" / "Aung Thu Kha"
-            text_dir.mkdir(parents=True)
-            (text_dir / "4.001_test_viet.txt").write_text("Số 4.001. Nội dung bài đọc ngắn.\n", encoding="utf-8")
-            (seed_repo / "training").mkdir(parents=True)
-            (seed_repo / "training" / "drive_folder_04_state.json").write_text(
-                json.dumps(
-                    {
-                        "folderCode": "04",
-                        "talks": {"001": {"number": "001", "stages": {"vietAudio": False}}},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            subprocess.run(["git", "-C", str(seed_repo), "add", "-A"], check=True)
-            subprocess.run(["git", "-C", str(seed_repo), "commit", "-m", "init"], check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(seed_repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
-
-            mp3_path = tmp_path / "4.001_test_viet.mp3"
-            mp3_path.write_bytes(b"ID3" + b"\x00" * 2048)
-            ts_path = timestamps_path_for_mp3(mp3_path)
-            ts_path.write_text(
-                json.dumps(
-                    {
-                        "assembledParagraphs": 1,
-                        "assembledChunks": 1,
-                        "totalChunks": 1,
-                        "segments": [{"index": 0, "start": 0.0, "end": 1.0}],
-                    }
-                ),
-                encoding="utf-8",
-            )
-
-            res = publish_audio(
-                content_repo=seed_repo,
-                talk_id="4.001",
-                mp3_path=mp3_path,
-                mode="auto",
-                timestamps_path=ts_path,
-                skip_qa=True,
-                push_to_main=True,
-            )
-            self.assertEqual(res["mode"], "repo")
-            self.assertEqual(res["pushed_branch"], "main")
-            remote_head = subprocess.run(
-                ["git", "--git-dir", str(bare_remote), "rev-parse", "refs/heads/main"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            self.assertEqual(res["commit_sha"], remote_head)
-
-            dest_mp3 = seed_repo / "public" / "assets" / "discourses" / "audio" / "Aung Thu Kha" / "4_viet" / "4.001_test_viet.mp3"
-            self.assertTrue(dest_mp3.is_file())
-            f4_state = json.loads((seed_repo / "training" / "drive_folder_04_state.json").read_text(encoding="utf-8"))
-            self.assertTrue(f4_state["talks"]["001"]["stages"]["vietAudio"])
-
-    def test_run_orchestrator_auto_loop_pending_max_talks_and_callback(self) -> None:
+    def test_run_orchestrator_auto_loop_pending_max_talks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             repo = tmp_path / "repo"
@@ -1062,7 +630,6 @@ class TestPronunciationAndAutoLoop(unittest.TestCase):
                 def apply(self, text: str) -> str:
                     return text
 
-            callbacks = []
             with (
                 mock.patch("pipeline.run_pipeline.load_pronunciation_dict", return_value=_FakePdict()),
                 mock.patch("pipeline.run_pipeline.create_tts_instance", return_value=object()),
@@ -1077,14 +644,12 @@ class TestPronunciationAndAutoLoop(unittest.TestCase):
                     skip_dict_sync=True,
                     sort_order="shortest_first",
                     max_talks=1,
-                    on_talk_complete=lambda item: callbacks.append(item["talk_id"]) or {"ok": True},
                 )
 
             self.assertEqual(res["status"], "completed")
-            self.assertEqual(callbacks, ["4.001"])
             self.assertEqual(len(res["results"]), 1)
             self.assertEqual(res["results"][0]["talk_id"], "4.001")
-            self.assertEqual(res["results"][0]["publish"], {"ok": True})
+            self.assertNotIn("publish", res["results"][0])
 
 
 if __name__ == "__main__":

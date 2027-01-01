@@ -1,9 +1,11 @@
 /** Steps 2 and 3: Burmese text to English, then to Vietnamese with the English as reference. */
 import fs from "node:fs";
 import path from "node:path";
+import { translateCheckedBatch } from "./checked-batch";
 import type { DriveAudioEntry } from "./drive-folder";
 import { callWithRateLimitRetry, gemini, loadCorrectionGuide, runWithConcurrency, stripCodeFences } from "./gemini";
 import { splitTranscriptBlocks } from "./transcript-blocks";
+import { paragraphMismatch } from "./transcript-check";
 import { RESUME_ROOT, SERIES_NUMBER } from "./website-files";
 
 const TRANSLATE_RESUME_ROOT = path.join(RESUME_ROOT, "translate");
@@ -17,6 +19,16 @@ export async function translateBurmeseTranscript(
 ): Promise<string> {
   const burmParsed = splitTranscriptBlocks(burmText);
   const engParsed = engReference ? splitTranscriptBlocks(engReference) : null;
+  if (burmParsed.paragraphs.length === 0) {
+    throw new Error(`Talk ${entry.number} has no Burmese paragraphs to translate.`);
+  }
+  // The reference is cut into batches by position, so it must line up before anything is sent.
+  const referenceProblem = engParsed && paragraphMismatch(burmParsed.paragraphs, engParsed.paragraphs);
+  if (referenceProblem) {
+    throw new Error(
+      `English reference of talk ${entry.number} does not match the Burmese: ${referenceProblem}. Delete its _eng.txt to translate it again.`
+    );
+  }
   const resumeDir = path.join(TRANSLATE_RESUME_ROOT, `${entry.number}_${target}`);
   fs.mkdirSync(resumeDir, { recursive: true });
 
@@ -76,10 +88,7 @@ QUY TẮC NGHIÊM NGẶT:
         }`;
 
   const totalParagraphs = burmParsed.paragraphs.length;
-  const totalBatches = Math.max(
-    1,
-    Math.ceil(totalParagraphs / TRANSLATE_BATCH_SIZE)
-  );
+  const totalBatches = Math.ceil(totalParagraphs / TRANSLATE_BATCH_SIZE);
   const batchIndices = Array.from({ length: totalBatches }, (_, idx) => idx);
   const orderedBatches = await runWithConcurrency(
     batchIndices,
@@ -97,14 +106,6 @@ QUY TẮC NGHIÊM NGẶT:
         `batch_${String(b).padStart(3, "0")}.txt`
       );
 
-      if (fs.existsSync(batchFile) && fs.statSync(batchFile).size > 20) {
-        const cached = fs.readFileSync(batchFile, "utf-8").trim();
-        console.log(
-          `        [${target.toUpperCase()} Batch ${b + 1}/${totalBatches}] Resumed cached (${cached.split("\n").length}/${burmBatch.length} lines).`
-        );
-        return cached;
-      }
-
       const inputBody =
         engBatch && engBatch.length > 0
           ? `BURMESE ORIGINAL (${burmBatch.length} paragraphs):\n${burmBatch.join("\n")}\n\nENGLISH REFERENCE (${engBatch.length} paragraphs):\n${engBatch.join("\n")}`
@@ -112,46 +113,27 @@ QUY TẮC NGHIÊM NGẶT:
 
       const burmBatchLen = burmBatch.join("\n").length;
       const maxExpectedLen = Math.max(9000, burmBatchLen * 4);
-      let batchOut = "";
-      for (let guardTry = 0; guardTry < 2; guardTry += 1) {
-        const interaction = await callWithRateLimitRetry(
-          `${target.toUpperCase()} batch ${b + 1}/${totalBatches}`,
-          (model) =>
-            gemini().interactions.create({
-              model,
-              system_instruction: batchInstruction,
-              input: inputBody,
-              generation_config: { thinking_level: "low" },
-              store: false,
-            })
-        );
-
-        const candidate = stripCodeFences(interaction.output_text ?? "")
-          .split(/\n+/)
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .join("\n");
-
-        if (candidate && candidate.length <= maxExpectedLen) {
-          batchOut = candidate;
-          break;
-        }
-        console.log(
-          `        [${target.toUpperCase()} Batch ${b + 1}/${totalBatches}] Guard rejected abnormal output length (${candidate.length} > ${maxExpectedLen}); retrying cleanly...`
-        );
-      }
-
-      if (!batchOut) {
-        throw new Error(
-          `Abnormal or empty ${target} translation returned by Gemini for batch ${b + 1}/${totalBatches}.`
-        );
-      }
-
-      fs.writeFileSync(batchFile, `${batchOut}\n`, "utf-8");
-      console.log(
-        `        [${target.toUpperCase()} Batch ${b + 1}/${totalBatches}] Translated ${batchOut.split("\n").length}/${burmBatch.length} paragraphs (${batchOut.length} chars).`
-      );
-      return batchOut;
+      return translateCheckedBatch({
+        label: `${target.toUpperCase()} Batch ${b + 1}/${totalBatches}`,
+        source: burmBatch,
+        cacheFile: batchFile,
+        maxChars: maxExpectedLen,
+        attempts: 2,
+        generate: async () => {
+          const interaction = await callWithRateLimitRetry(
+            `${target.toUpperCase()} batch ${b + 1}/${totalBatches}`,
+            (model) =>
+              gemini().interactions.create({
+                model,
+                system_instruction: batchInstruction,
+                input: inputBody,
+                generation_config: { thinking_level: "low" },
+                store: false,
+              })
+          );
+          return stripCodeFences(interaction.output_text ?? "");
+        },
+      });
     }
   );
 

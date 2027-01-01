@@ -35,7 +35,7 @@ description: Import an English Dhamma book, translate it to Vietnamese with one 
    cd books && npm run translate -- --dry-run
    ```
 
-5. Chủ trang đồng ý chi phí rồi mới commit và push. Workflow **Books - translate drafts** gửi một batch, chờ và tự commit bản Việt. Nếu lỗi, bấm **Re-run failed jobs**.
-6. Muốn dịch lại một bài: xóa file `_viet.txt` của bài đó rồi push.
+5. Commit và push bản nháp (push không tốn tiền). Chủ trang đồng ý chi phí và trần USD rồi mới vào **Actions → Books - translate drafts → Run workflow**, chọn nhánh và nhập `max_usd`. Workflow gửi một batch, chờ và tự commit bản Việt. Nếu lỗi, bấm **Re-run failed jobs**. Cách tính trần: [`books/README.md`](../../books/README.md).
+6. Muốn dịch lại một bài: xóa file `_viet.txt` của bài đó, push, rồi chạy workflow như bước 5.
 7. Đăng: chép sách sang `dhamma_content/public/assets/books/`, thêm `book.json` theo `docs/FILE_BOOKS.md` ở kho đó, chạy `npm run check-text` ở đây và `npm run audit:site` ở đó, rồi mở pull request vào `dhamma_content`.
 8. Chỉ merge `books/rights/` và thuật ngữ mới vào `main` của kho này. Không merge `books/drafts/`.

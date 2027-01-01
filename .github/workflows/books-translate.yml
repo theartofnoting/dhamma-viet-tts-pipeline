@@ -1,13 +1,15 @@
-# Translates new English book drafts on work branches with one Gemini batch job.
-# Needs the repository secret GEMINI_API_KEY. This costs money.
+# Translates new English book drafts with one Gemini batch job. This costs money, so it runs
+# only by hand: Actions -> Books - translate drafts -> Run workflow, on a claude/** or
+# translate/** branch. Needs the repository secret GEMINI_API_KEY.
 name: Books - translate drafts
 
 on:
-  push:
-    branches: ["claude/**", "translate/**"]
-    paths:
-      - "books/drafts/**_eng.txt"
-      - "books/drafts/**_viet.txt"
+  workflow_dispatch:
+    inputs:
+      max_usd:
+        description: "Trần chi phí USD cho batch và các lần gọi lại, ví dụ 3"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,6 +20,8 @@ concurrency:
 
 jobs:
   translate:
+    # The drafts are committed back to the branch, so never run on main.
+    if: startsWith(github.ref, 'refs/heads/claude/') || startsWith(github.ref, 'refs/heads/translate/')
     runs-on: ubuntu-latest
     timeout-minutes: 355
     defaults:
@@ -40,6 +44,7 @@ jobs:
       - name: Submit files that have no Vietnamese draft as one batch job
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BOOK_TRANSLATE_MAX_USD: ${{ inputs.max_usd }}
         run: npm run translate:submit
       - name: Record the batch job
         working-directory: .
@@ -47,6 +52,7 @@ jobs:
       - name: Wait for the batch and write the drafts
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BOOK_TRANSLATE_MAX_USD: ${{ inputs.max_usd }}
         run: npm run translate:collect
       - name: Commit Vietnamese drafts
         # Keeps finished files even if some failed; the next run submits only the rest.

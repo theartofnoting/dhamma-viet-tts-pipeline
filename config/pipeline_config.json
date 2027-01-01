@@ -1,8 +1,5 @@
 {
-  "target_repo": "theartofnoting/dhamma_content",
   "series_folder": "Aung Thu Kha",
-  "lineage_name": "Aung Thu Kha",
-  "sayadaw_name": "Aung Thu Kha",
   "tts": {
     "mode": "v3turbo",
     "backend": "auto",
@@ -33,13 +30,5 @@
     "expected_mean_volume_min_db": -24.0,
     "expected_mean_volume_max_db": -12.0,
     "spot_check_clip_sec": 30
-  },
-  "publish": {
-    "storage_warn_mb": 750.0,
-    "storage_fail_mb": 950.0,
-    "repo_max_mp3_mb": 5.0,
-    "default_long_talk_mode": "drive",
-    "default_short_talk_mode": "repo",
-    "drive_download_template": "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
   }
 }
