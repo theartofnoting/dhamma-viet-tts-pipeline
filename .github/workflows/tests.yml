@@ -18,3 +18,16 @@ jobs:
       - run: python -m unittest discover -s training/aung-thu-kha -v
       - run: python -m unittest discover -s training/translation-burmese/flash_audio_review -v
       - run: python training/aung-thu-kha/check_repo_hygiene.py
+  books:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: books
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test

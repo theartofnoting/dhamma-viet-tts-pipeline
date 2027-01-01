@@ -43,6 +43,9 @@ Bạn (AI Agent hoặc người vận hành) phải đọc tệp này **trước
 | Chạy tạo giọng nói tiếng Việt trên Laptop hoặc Colab GPU | [`skills/cit-viet-tts-synthesis/SKILL.md`](skills/cit-viet-tts-synthesis/SKILL.md) | [`pipeline/cit_tts_engine.py`](pipeline/cit_tts_engine.py), [`pipeline/run_pipeline.py`](pipeline/run_pipeline.py), [`colab/Dhamma_Viet_TTS_Colab.ipynb`](colab/Dhamma_Viet_TTS_Colab.ipynb) |
 | Kiểm định chất lượng file MP3 (`ffprobe`, loudness, cắt clip 30s) | [`skills/audio-quality-audit/SKILL.md`](skills/audio-quality-audit/SKILL.md) | [`pipeline/qa_audio.py`](pipeline/qa_audio.py) |
 | Xuất bản file MP3 qua Drive URL hoặc Repo + mở PR lên GitHub | [`skills/github-drive-publish/SKILL.md`](skills/github-drive-publish/SKILL.md) | [`pipeline/publish_to_github.py`](pipeline/publish_to_github.py) |
+| Dịch sách Anh → Việt bằng Gemini batch (**tốn tiền**, cần chủ trang đồng ý) | [`skills/book-translation/SKILL.md`](skills/book-translation/SKILL.md) | [`books/import/`](books/import), [`books/translate/`](books/translate) |
+| Dò lỗi chữ trong sách bằng quy tắc (miễn phí) | [`books/README.md`](books/README.md) | [`books/check/`](books/check) |
+| Đọc đối chiếu bản dịch sách, sửa chỗ đã duyệt | [`skills/book-translation-review/SKILL.md`](skills/book-translation-review/SKILL.md) | [`books/review/`](books/review) |
 
 ---
 

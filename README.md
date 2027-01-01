@@ -13,11 +13,14 @@ dhamma-viet-tts-pipeline/
 ├── GEMINI.md                     # Router điều hành & 6 nguyên tắc vận hành bắt buộc
 ├── OPERATION_HANDBOOK.md         # Cẩm nang vận hành chi tiết Local Laptop & Google Colab GPU
 ├── config/pipeline_config.json   # Cấu hình model, giọng Thái Sơn, QA & ngưỡng dung lượng
-├── skills/                       # 4 kỹ năng chuẩn hóa cho Agent & quy trình vận hành
+├── books/                        # Sách: lấy về, dịch, kiểm tra, đối chiếu (xem books/README.md)
+├── skills/                       # 6 kỹ năng chuẩn hóa cho Agent & quy trình vận hành
 │   ├── pali-burmese-dict-sync/
 │   ├── cit-viet-tts-synthesis/
 │   ├── audio-quality-audit/
-│   └── github-drive-publish/
+│   ├── github-drive-publish/
+│   ├── book-translation/
+│   └── book-translation-review/
 ├── dictionaries/                 # Nguồn từ điển CIT Voice Studio CSV & trình build từ điển
 ├── pipeline/                     # Gói Python sản xuất (chunking, SHA-256 cache, QA, Drive/GitHub publish)
 ├── scripts/                      # Cài đặt một lệnh cho macOS/Linux (setup_local.sh) & Windows (setup_local.ps1)

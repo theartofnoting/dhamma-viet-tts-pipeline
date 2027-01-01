@@ -1,0 +1,55 @@
+# Translates new English book drafts on work branches with one Gemini batch job.
+# Needs the repository secret GEMINI_API_KEY. This costs money.
+name: Books - translate drafts
+
+on:
+  push:
+    branches: ["claude/**", "translate/**"]
+    paths:
+      - "books/drafts/**_eng.txt"
+      - "books/drafts/**_viet.txt"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: books-translate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    defaults:
+      run:
+        working-directory: books
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Branch tip, so a re-run sees the batch submitted by an earlier attempt.
+          ref: ${{ github.ref }}
+      - uses: actions/checkout@v6
+        with:
+          repository: theartofnoting/dhamma_content
+          path: dhamma_content
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund
+      - name: Submit files that have no Vietnamese draft as one batch job
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run translate:submit
+      - name: Record the batch job
+        working-directory: .
+        run: bash books/translate/commit-drafts.sh
+      - name: Wait for the batch and write the drafts
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run translate:collect
+      - name: Commit Vietnamese drafts
+        # Keeps finished files even if some failed; the next run submits only the rest.
+        if: always()
+        working-directory: .
+        run: bash books/translate/commit-drafts.sh
