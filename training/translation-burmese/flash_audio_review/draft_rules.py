@@ -35,6 +35,11 @@ LIST = rf"{NUM}(?: ?[-–] ?{NUM})?(?:, ?{NUM}(?: ?[-–] ?{NUM})?)*"
 NOT_MORE_DIGITS = r"(?! ?[,.:/–-] ?\d|\d)"
 BRACKETED = re.compile(rf"[ \u00a0]*(?:\[ ?(?P<a>{LIST}) ?\]|【(?P<b>[^】\n]{{1,20}})】)")
 SUPER = re.compile(r"(?<=[^\W\d_]{2}|.[.?!,;:)\"”’])[⁰¹²³⁴-⁹]+(?:[⁻,˒ ]*[⁰¹²³⁴-⁹]+)*")
+# Tool markers such as 【4†source】 are export artefacts wherever they are.
+TOOL = re.compile(r"[ \u00a0]*【\d{1,4}(?::\d{1,3})?†[A-Za-z0-9 .:_–-]{0,40}】")
+UNCHECKED = "chưa kiểm được với bản Miến"
+UNIT = "có thể là đơn vị đo"
+UNIT_POWER = re.compile(r"(?<![^\W\d_])(?:km|cm|mm|m)$")
 BARE = re.compile(rf"(?P<gap>[ \u00a0]*)(?<![\d.,:/–-])(?P<nums>{LIST}){NOT_MORE_DIGITS}")
 ENDS = ".?!;:,…)]\"”’»*—"
 STOPS = ".?!…"
@@ -56,6 +61,8 @@ UNITS = {1: ("တစ်",), 2: ("နှစ်",), 3: ("သုံး",), 4: ("လ
 SCALE = {"ဆယ်": 10, "ရာ": 100, "ထောင်": 1000, "သောင်း": 10_000, "သိန်း": 100_000, "သန်း": 1_000_000, "ကုဋေ": 10_000_000}
 DIGITS = str.maketrans("၀၁၂၃၄၅၆၇၈၉", "0123456789")
 RAW_LABEL = re.compile(r"P\d{3}")
+# Typists write the letter ဝ for the zero ၀. It is a zero after a digit unless it starts a word.
+WA_ZERO = re.compile(r"(?<=[0-9၀-၉])ဝ+(?![\u102b-\u103e]|[\u1000-\u1021](?:\u1037?\u103a|\u1039))")
 
 
 def spoken(n):
@@ -71,7 +78,8 @@ def spoken(n):
 
 def raw_numbers(raw):
     """Values written with digits in the Burmese text, including 3 + သိန်း = 300000."""
-    text = RAW_LABEL.sub(" ", raw or "").translate(DIGITS)
+    text = RAW_LABEL.sub(" ", raw or "")
+    text = WA_ZERO.sub(lambda m: "0" * len(m[0]), text).translate(DIGITS)
     found = set()
     for m in re.finditer(r"\d[\d,]*", text):
         value = int(m[0].replace(",", "") or 0)
@@ -89,6 +97,15 @@ def said_in_row(nums, raw):
     # Words for 1-9 occur everywhere, so they must touch; 10-99 are distinctive enough to allow "and".
     gap = r".{0,15}?" if min(nums) >= 10 else r"[\s၊,]*"
     return bool(raw) and len(nums) > 1 and all(words) and re.search(gap.join(words), raw) is not None
+
+
+def absent(nums, ctx):
+    """The Burmese was checked and the speaker says none of these. Frequency is only a sign, never proof."""
+    heard = re.sub(r"[\s\u200b]", "", ctx["raw"])  # spacing must not hide a spoken number
+    # Without a known spoken form (0, 100 and up) nothing can be checked.
+    # Colloquial Burmese shortens တစ် (one) to တ (တပါး), indistinguishable from other words.
+    return bool(nums and 1 not in nums and MY_RUN.search(heard)) and all(
+        n not in ctx["numbers"] and spoken(n) is not None and not re.search(spoken(n), heard) for n in nums)
 
 
 def expand(nums):
@@ -141,24 +158,54 @@ def heading_rule(text, ctx):
     return ("".join(kept).strip("\r\n \t") if fixes else text), fixes, asks
 
 
+def noted(text):
+    """Every bracketed or superscript group, in order."""
+    return sorted((m for p in (BRACKETED, SUPER, TOOL) for m in p.finditer(text)
+                   if p is TOOL or not TOOL.fullmatch(m[0])), key=lambda m: m.start())
+
+
+def joined(spans):
+    """Merge touching spans: neighbours such as [1][2] stand in one place."""
+    runs = []
+    for a, b in sorted(spans):
+        if runs and a <= runs[-1][1]:
+            runs[-1][1] = max(b, runs[-1][1])
+        else:
+            runs.append([a, b])
+    return runs
+
+
+def place(before, after):
+    """(does a clause end here, the word just before unless a sentence stop separates it)"""
+    rest = after.lstrip(" ")
+    after_stop = before.rstrip("*\"”’»)")[-1:] in STOPS
+    if after_stop:
+        strong = not rest or rest[0] in "\r\n" or rest[0].isupper() or rest[0] in "\"“*‘" + ENDS
+    else:
+        strong = not rest or rest[0] in "\r\n" or rest[0] in ENDS
+    word = re.search(r"([^\W\d_]+)[^\w]*$", before)
+    return strong, word[1].lower() if word and not after_stop else ""
+
+
 def candidates(text):
     """Numbers sitting where NotebookLM drops its footnotes: at the end of a clause."""
+    inside = [m.span() for m in noted(text)]
+    runs = joined(inside)
     for m in BARE.finditer(text):
         start, end = m.span()
         nums = expand(m["nums"])
         before, after = text[:start], text[end:]
+        if any(start < b and a < end for a, b in inside):
+            continue
         if not before.strip() or (not m["gap"] and not (before[-1].islower() and len(nums) > 1)):
             continue
         if before[-1].isspace() or MY_RUN.fullmatch(before[-1]) and len(nums) == 1:
             continue
-        rest = after.lstrip(" ")
-        after_stop = before.rstrip("*\"”’»)")[-1:] in STOPS
-        if after_stop:
-            strong = not rest or rest[0] in "\r\n" or rest[0].isupper() or rest[0] in "\"“*‘" + ENDS
-        else:
-            strong = not rest or rest[0] in "\r\n" or rest[0] in ENDS
-        word = re.search(r"([^\W\d_]+)[^\w]*$", before)
-        yield {"span": (start, end), "nums": nums, "strong": strong, "word": word[1].lower() if word and not after_stop else ""}
+        # Look past bracketed groups next to the number, so that one run settles both.
+        lo = next((a for a, b in runs if b == start), start)
+        hi = next((b for a, b in runs if a == end), end)
+        strong, word = place(text[:lo], text[hi:])
+        yield {"span": (start, end), "nums": nums, "strong": strong, "word": word}
 
 
 def real_number(c, ctx):
@@ -167,6 +214,9 @@ def real_number(c, ctx):
         return "số này có trong bản Miến"
     if said_in_row(c["nums"], ctx["raw"]):
         return "bản Miến có đọc các số này liền nhau"
+    n = c["nums"][0]
+    if len(c["nums"]) == 1 and n >= 10 and spoken(n) and re.search(spoken(n), ctx["raw"]):
+        return "bản Miến có đọc số này bằng chữ"
     if not ctx["raw"] and len(c["nums"]) > 2 and c["nums"] == list(range(1, len(c["nums"]) + 1)):
         return "giống đang đếm 1, 2, 3 và không có bản Miến để đối chiếu"
     # "steps 15, 16" looks real, unless 15, 16 is already a proven footnote of this talk.
@@ -179,13 +229,38 @@ def groups(text, ctx):
     return [c for c in candidates(text) if c["strong"] and len(c["nums"]) > 1 and not real_number(c, ctx)]
 
 
-def citation_rule(text, ctx):
+def alike(a, b):
+    """Could b be a mishearing of a: same length and a digit in the same place (88, 18)."""
+    a, b = str(a), str(b)
+    return len(a) == len(b) and any(x == y for x, y in zip(a, b))
+
+
+def patterned(g, ctx, lang):
+    return not g["why"] and (ctx["notes"][lang] >= DENSE or set(g["nums"]) <= ctx["known"])
+
+
+def proven(g, ctx, lang):
+    return patterned(g, ctx, lang) and g["absent"]
+
+
+def held_numbers(found, ctx):
+    """found: {"EN": groups, "VI": groups} of one span. What each language keeps, the other must keep."""
+    kept = {lang: {n for g in gs if g["why"] != UNIT and not proven(g, ctx, lang) for n in g["nums"]}
+            for lang, gs in found.items()}
+    changed = True
+    while changed:
+        changed = False
+        for lang, other in (("EN", "VI"), ("VI", "EN")):
+            for g in found[lang]:
+                if kept[other] & set(g["nums"]) and not set(g["nums"]) <= kept[lang]:
+                    kept[lang] |= set(g["nums"])
+                    changed = True
+    return {"EN": kept["VI"], "VI": kept["EN"]}
+
+
+def bare_rule(text, ctx):
+    """(spans to cut, asks) for numbers without brackets. One decision, also read by bracketed()."""
     cuts, asks = [], []
-    for m in [*BRACKETED.finditer(text), *SUPER.finditer(text)]:
-        if text[:m.start()].strip() == "" or text[:m.start()].endswith("\n"):
-            asks.append(ask("CITATION_UNSURE", text[m.start():m.end() + 30].strip(), "số trong ngoặc ở đầu dòng"))
-        else:
-            cuts.append(m.span())
     found = groups(text, ctx)
     dense = len(found) >= DENSE
     here = {n for c in found for n in c["nums"]} if dense else set()
@@ -197,22 +272,79 @@ def citation_rule(text, ctx):
         why = real_number(c, ctx)
         if len(nums) > 1:
             proof = dense or nums <= ctx["known"]
-            if c["strong"] and proof and not why:
+            if c["strong"] and proof and not why and absent(nums, ctx):
                 cuts.append((a, b))
             elif c["strong"] or nums <= (here | ctx["known"]):
-                asks.append(ask("CITATION_UNSURE", text[max(0, a - 40):b + 15], why or ("không đủ bằng chứng là chú thích" if c["strong"] else "nằm giữa câu")))
+                asks.append(ask("CITATION_UNSURE", text[max(0, a - 40):b + 15], why or ((UNCHECKED if proof else "không đủ bằng chứng là chú thích") if c["strong"] else "nằm giữa câu")))
         elif c["strong"] and not why and (nums <= here or singles[c["nums"][0]] >= DENSE):
-            cuts.append((a, b))
+            if absent(nums, ctx):
+                cuts.append((a, b))
+            else:
+                asks.append(ask("CITATION_UNSURE", text[max(0, a - 40):b + 15], UNCHECKED))
         elif c["strong"] and not why and nums <= ctx["known"]:
             asks.append(ask("CITATION_UNSURE", text[max(0, a - 40):b + 15], "một số lẻ trùng với số chú thích"))
-    out, last = [], 0
+    return cuts, asks
+
+
+def bracketed(text, ctx):
+    """Bracketed and superscript groups with the reason to keep each one, or None if proof may remove it."""
+    found = noted(text)
+    # Judge a group by what surrounds it once its neighbours, bare footnotes included, are gone.
+    gone = bare_rule(text, ctx)[0]
+    runs = joined([m.span() for m in found] + gone)
+    have = set(draft_numbers(text, "EN")) | set(draft_numbers(text, "VI"))
+    # With its own Burmese any missing number counts; with whole-talk Burmese only a look-alike one does.
+    if not ctx["own_raw"]:
+        have = ctx["talk_have"][ctx["lang"]]
+    missing = sorted(n for n in ctx["numbers"] if n >= 10 and str(n) not in have)
+    for m in found:
+        if TOOL.fullmatch(m[0]):
+            continue
+        a, b = m.span()
+        lo, hi = next(r for r in runs if r[0] <= a < r[1])
+        content = m.groupdict().get("b")
+        nums = expand(unicodedata.normalize("NFKC", m[0]))
+        strong, word = place(text[:lo], text[hi:])
+        if text[:a].strip() == "" or text[:a].endswith("\n"):
+            why = "số trong ngoặc ở đầu dòng"
+        elif content is not None and not re.fullmatch(rf" ?{LIST} ?", content):
+            why = "trong ngoặc không phải chỉ có số"
+        elif m[0] in ("²", "³") and UNIT_POWER.search(text[:a]):
+            why = UNIT
+        elif not strong:
+            why = "nằm giữa câu"
+        else:
+            why = real_number({"nums": nums, "word": word}, ctx)
+            unmatched = missing if ctx["own_raw"] else [n for n in missing if nums and alike(n, nums[0])]
+            if not why and len(nums) == 1 and unmatched:
+                why = "bản Miến có số %s chưa khớp với bản dịch" % ", ".join(map(str, unmatched))
+        yield {"span": (a, b), "nums": nums, "why": why, "absent": absent(nums, ctx)}
+
+
+def citation_rule(text, ctx):
+    cuts, asks, tools = [], [], [m.span() for m in TOOL.finditer(text)]
+    for c in bracketed(text, ctx):
+        a, b = c["span"]
+        sure = proven(c, ctx, ctx["lang"])
+        if sure and not ctx["held"][ctx["lang"]] & set(c["nums"]):
+            cuts.append((a, b))
+        else:
+            why = c["why"] or ("bản kia giữ số này" if sure else
+                               UNCHECKED if patterned(c, ctx, ctx["lang"]) else "không đủ bằng chứng là chú thích")
+            asks.append(ask("CITATION_UNSURE", text[max(0, a - 40):b + 30].strip(), why))
+    bare_cuts, bare_asks = bare_rule(text, ctx)
+    cuts += bare_cuts
+    asks += bare_asks
     cuts = sorted(set(cuts))
-    for a, b in cuts:
+    # A leaked tool label carries letters, so it is filed as a leaked label for prove().
+    out, last = [], 0
+    for a, b in sorted(cuts + tools):
         if a < last:
             raise ValueError("overlapping citation match")
         out.append(text[last:a])
         last = b
-    return "".join(out) + text[last:], [fix("CITATION", text, a, b) for a, b in cuts], asks
+    fixes = [fix("CITATION", text, a, b) for a, b in cuts] + [fix("LEAKED_HEADING", text, a, b) for a, b in tools]
+    return "".join(out) + text[last:], fixes, asks
 
 
 FIXERS = (unicode_rule, escape_rule, heading_rule, citation_rule)
@@ -314,10 +446,23 @@ def clean_talk(spans, whole_raw=None):
                         seen.update(tuple(c["nums"]) for c in found if len(c["nums"]) > 1)
             for c in ctx.values():
                 c["known"], c["seen"] = known, seen
+            # Decide both languages of every span before any footnote is cut.
+            have = {lang: {n for parts in out.values() for n in draft_numbers(parts.get(lang, ""), lang)} for lang in ("EN", "VI")}
+            found = {span: {} for span in out}
+            for span, parts in out.items():
+                for lang in ("EN", "VI"):
+                    ctx[span].update(lang=lang, talk_have=have)
+                    found[span][lang] = list(bracketed(parts.get(lang, ""), ctx[span]))
+            # Footnote numbers differ each time, so count the removable-looking groups of the whole talk.
+            notes = {lang: sum(not g["why"] for f in found.values() for g in f[lang]) for lang in ("EN", "VI")}
+            for span, c in ctx.items():
+                c["notes"] = notes
+                c["held"] = held_numbers(found[span], c)
         for span, parts in out.items():
             for lang in ("EN", "VI"):
                 if lang not in parts:
                     continue
+                ctx[span]["lang"] = lang
                 new, f, a = rule(parts[lang], ctx[span])
                 prove(parts[lang], new, f)
                 parts[lang] = new
