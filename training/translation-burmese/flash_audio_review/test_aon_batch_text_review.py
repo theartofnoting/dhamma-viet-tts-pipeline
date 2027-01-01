@@ -45,6 +45,14 @@ class BatchTextQA(unittest.TestCase):
         self.assertEqual(len(b["batch"]["inputConfig"]["requests"]["requests"]),1)
         self.assertFalse("serviceTier" in b["batch"]["inputConfig"]["requests"]["requests"][0]["request"])
         self.assertTrue((self.out/"requests.jsonl").is_file())
+    def test_thinking_option_pinned_and_bounded(self):
+        p,b,_=self.plan()
+        p2,b2,_=q.build_plan(self.m,self.ref,512,"LOW")
+        self.assertNotEqual(p["plan_sha256"],p2["plan_sha256"])
+        self.assertEqual(p2["thinking_level"],"LOW")
+        self.assertEqual(b2["batch"]["inputConfig"]["requests"]["requests"][0]["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"],"LOW")
+        with self.assertRaises(q.Block):q.build_plan(self.m,self.ref,512,"HIGH")
+        with self.assertRaises(q.Block):q.build_plan(self.m,self.ref,4097,"MEDIUM")
     def test_packet_hash_drift(self):
         self.packet.write_text("changed")
         with self.assertRaises(q.Block):self.plan()
@@ -130,6 +138,45 @@ class BatchTextQA(unittest.TestCase):
         provider["metadata"]["state"]="BATCH_STATE_FAILED";q.write_json(raw,provider)
         with self.assertRaises(q.Block):q.compile_output(self.out)
 
+    def test_truncated_response_retains_usage_and_stays_hold(self):
+        p,b,s=self.plan();q.save_plan(self.out,p,b)
+        item=self.response()
+        item["response"]["candidates"][0]["finishReason"]="MAX_TOKENS"
+        item["response"]["candidates"][0]["content"]["parts"][0]["text"]='{"talk_id":'
+        item["response"]["usageMetadata"]["totalTokenCount"]=175
+        item["response"]["usageMetadata"]["serviceTier"]="standard"
+        provider={"name":"batches/synthetic","metadata":{"state":"BATCH_STATE_SUCCEEDED","displayName":p["marker"]},
+                  "response":{"output":{"inlinedResponses":{"inlinedResponses":[item]}}}}
+        raw=self.out/"provider_response.json";q.write_json(raw,provider)
+        q.write_json(self.out/"state.json",{"name":provider["name"],"plan_sha256":p["plan_sha256"],
+                      "provider_response_sha256":q.sha(raw.read_bytes())})
+        self.assertEqual(q.compile_output(self.out),0)
+        receipt=q.read_json(self.out/"receipts"/"P001.json")
+        self.assertEqual(receipt["status"],"HOLD_INVALID_MODEL_RESPONSE")
+        self.assertEqual(receipt["provider_finish_reasons"],["MAX_TOKENS"])
+        self.assertEqual(receipt["usage"]["computed_total_tokens"],175)
+        self.assertNotIn("result",receipt)
+        self.assertEqual(receipt["usage"]["reported_service_tier"],"standard")
+        summary=q.read_json(self.out/"summary.json")
+        self.assertEqual(summary["usage_known"],1);self.assertEqual(summary["total_tokens"],175)
+        self.assertEqual(summary["provider_finish_reason_counts"],{"MAX_TOKENS":1})
+        self.assertEqual(summary["model_status_counts"],{"HOLD_INVALID_MODEL_RESPONSE":1})
+        self.assertAlmostEqual(summary["estimated_batch_usd"],100*q.INPUT_RATE+75*q.OUTPUT_RATE)
+        self.assertEqual(summary["issues"],0)
+
+    def test_invalid_anchor_still_retains_usage(self):
+        p,b,s=self.plan();v=self.result();v["issues"][0]["source_anchor"]="not grounded"
+        item=self.response(v)
+        with self.assertRaises(q.Block):q.validate_result(item,"9.999:P001",p,s["P001"])
+        usage,finish=q.response_metadata(item,"9.999:P001")
+        self.assertEqual(finish,["STOP"]);self.assertEqual(usage["computed_total_tokens"],175)
+
+    def test_usage_wrong_id_or_total_never_guess(self):
+        item=self.response()
+        self.assertEqual(q.response_metadata(item,"9.999:P002")[0]["status"],"UNKNOWN_USAGE")
+        item["response"]["usageMetadata"]["totalTokenCount"]=99
+        self.assertEqual(q.response_metadata(item,"9.999:P001")[0]["status"],"UNKNOWN_USAGE")
+        self.assertEqual(q.response_metadata({"error":{"code":7}},"9.999:P001")[0]["status"],"UNKNOWN_USAGE")
     def test_plan_tamper_block(self):
         p,b,s=self.plan();q.save_plan(self.out,p,b)
         b["batch"]["inputConfig"]["requests"]["requests"][0]["request"]["contents"][0]["parts"][0]["text"]="tamper"

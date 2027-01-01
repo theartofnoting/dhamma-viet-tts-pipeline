@@ -37,6 +37,11 @@ class Waves(unittest.TestCase):
         self.assertEqual(s["spans"],2);self.assertEqual(s["usage_known"],1)
         self.assertIsNone(s["estimated_batch_usd"]);self.assertEqual(s["known_cost_subtotal_usd"],"0.00001875")
         self.assertEqual(s["issues"],2);self.assertEqual(s["audio_status"],"NOT_CERTIFIED")
+        self.assertEqual(s["prior_comparison_status"],"NOT_COMPARED_NO_PRIOR_INPUT")
+        self.assertIsNone(s["prior_conflicts"]);self.assertIsNone(s["prior_input_sha256"])
+        self.assertIsNone(s["prior_no_match"]);self.assertEqual(s["prior_not_compared"],2)
+        rows=w.csv_read(self.out/"combined_candidate_findings.csv",["prior_comparison"])
+        self.assertTrue(all(r["prior_comparison"]=="NOT_COMPARED_NO_PRIOR_INPUT" for r in rows))
     def test_all_known(self):
         self.write([self.a]);s=w.compile_waves(self.m,self.out)
         self.assertEqual(s["prompt_tokens"],10);self.assertEqual(s["estimated_batch_usd"],"0.00001875")
@@ -50,6 +55,26 @@ class Waves(unittest.TestCase):
         p=self.root/"prior.csv"
         private_csv(p,w.PRIOR_FIELDS,[{"talk_id":"9.999","span_id":"P001","target_lang":"VI","before":"Six","after":"Four"}])
         self.write([self.a,self.b],{"path":"prior.csv","sha256":sha(p.read_bytes())})
-        self.assertEqual(w.compile_waves(self.m,self.out)["prior_conflicts"],1)
+        s=w.compile_waves(self.m,self.out)
+        self.assertEqual(s["prior_conflicts"],1);self.assertEqual(s["prior_no_match"],1)
+        self.assertEqual(s["prior_input_rows"],1);self.assertEqual(s["prior_input_sha256"],sha(p.read_bytes()))
+        self.assertEqual(s["prior_compared_findings"],2)
+        rows=w.csv_read(self.out/"combined_candidate_findings.csv",["prior_comparison"])
+        self.assertEqual([r["prior_comparison"] for r in rows],["CONFLICT_PRIOR_ACCEPTED_DELTA","COMPARED_NO_MATCH"])
+    def test_prior_missing_pin_block(self):
+        p=self.root/"prior.csv";private_csv(p,w.PRIOR_FIELDS,[])
+        self.write([self.a],{"path":"prior.csv"})
+        with self.assertRaises(Block):w.compile_waves(self.m,self.out)
+    def test_prior_pin_mismatch_block(self):
+        p=self.root/"prior.csv";private_csv(p,w.PRIOR_FIELDS,[])
+        self.write([self.a],{"path":"prior.csv","sha256":"0"*64})
+        with self.assertRaises(Block):w.compile_waves(self.m,self.out)
+    def test_empty_pinned_prior_means_compared_no_match(self):
+        p=self.root/"prior.csv";private_csv(p,w.PRIOR_FIELDS,[])
+        self.write([self.a],{"path":"prior.csv","sha256":sha(p.read_bytes())})
+        s=w.compile_waves(self.m,self.out)
+        self.assertEqual(s["prior_comparison_status"],"COMPARED_PINNED_PRIOR_INPUT")
+        self.assertEqual(s["prior_conflicts"],0);self.assertEqual(s["prior_no_match"],1)
+        self.assertEqual(s["prior_input_rows"],0);self.assertEqual(s["prior_compared_findings"],1)
 
 if __name__=="__main__":unittest.main()

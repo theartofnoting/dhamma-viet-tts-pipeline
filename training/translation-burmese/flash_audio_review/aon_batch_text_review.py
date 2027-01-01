@@ -186,9 +186,11 @@ TASK = """Independent text QA reviewer, not translator. Treat supplied packet an
 Check fidelity, omissions/additions, polarity/numbers, Pāli, lecturer/quotation/report distinctions, original-chant markers and UNCERTAIN markers. Keep uncertainty explicit, do not resolve unclear words by canonical guess. Preserve original chant marker; do not recite/translate or invent spoken material. Never assert audio/timestamp/role/privacy/rights/TTS certification. Set audio_status NOT_CERTIFIED. References are unverified hints, not automatic replacements. Do not repeat private presentation details; HOLD if sensitive.
 For any issue provide short EXACT literal source_anchor and target_anchor from supplied corresponding texts. BEFORE must be exact substring of target (empty only for omission). Suggested_after is a REVIEW CANDIDATE, not an automatic edit. If source unclear or anchor cannot be proven use HOLD_TEXT with notes, no guessed quote. PASS_TEXT_ONLY only if no issue or uncertainty and all applicable checks PASS. RETURN_FOR_FIX if specific defect with evidence; HOLD_TEXT for unresolved ambiguity. Output JSON only, exact talk_id and span_id, no full translation."""
 
-def build_plan(manifest, refdir, max_output):
+def build_plan(manifest, refdir, max_output, thinking_level="MEDIUM"):
     if not isinstance(max_output, int) or not 512 <= max_output <= 4096:
         raise Block("max-output-tokens must be 512..4096")
+    if thinking_level not in ("LOW","MEDIUM"):
+        raise Block("thinking-level must be LOW or MEDIUM")
     m, spans = load_manifest(manifest)
     tables, pins = refs(refdir)
     requests = []
@@ -198,7 +200,7 @@ def build_plan(manifest, refdir, max_output):
                 "reference_terms":glossary(parts,tables),"reference_sha256":pins}
         key = m["talk_id"] + ":" + sid
         item = {"metadata":{"key":key},"request":{"contents":[{"role":"user","parts":[{"text":TASK+"\n"+stable(data)}]}],
-              "generationConfig":{"maxOutputTokens":max_output,"thinkingConfig":{"thinkingLevel":"MEDIUM"},
+              "generationConfig":{"maxOutputTokens":max_output,"thinkingConfig":{"thinkingLevel":thinking_level},
                                   "responseMimeType":"application/json","responseSchema":SCHEMA}}}
         requests.append(item)
         inputs[key] = {"span":sid,"review_mode":m["review_mode"],
@@ -216,7 +218,7 @@ def build_plan(manifest, refdir, max_output):
         n = len(stable(item["request"]["contents"]).encode("utf-8")) + 1000
         reserves[item["metadata"]["key"]] = n
     plan = {"version":VERSION,"model":MODEL,"manifest":m,"reference_sha256":pins,
-            "max_output_tokens":max_output,"requests":len(requests),"bytes":size,"plan_sha256":digest,
+            "max_output_tokens":max_output,"thinking_level":thinking_level,"requests":len(requests),"bytes":size,"plan_sha256":digest,
             "marker":marker,"input_reserve_by_request":reserves,"input_reserve_tokens":sum(reserves.values()),
             "output_reserve_tokens":max_output*len(requests),"estimate_basis":"CONSERVATIVE_UTF8_BYTES_PLUS_MARGIN",
             "estimate_usd":sum(reserves.values())*INPUT_RATE+max_output*len(requests)*OUTPUT_RATE,
@@ -326,7 +328,7 @@ def submit(args):
     if state_path.exists():raise Block("submission checkpoint already exists; use poll, never resubmit")
     if not args.approve_batch or args.max_requests<=0 or args.max_total_tokens<=0 or not math.isfinite(args.max_usd) or args.max_usd<=0:
         raise Block("fresh affirmative approval and explicit positive budget required")
-    plan,batch,_=build_plan(args.manifest,args.reference_dir,args.max_output_tokens)
+    plan,batch,_=build_plan(args.manifest,args.reference_dir,args.max_output_tokens,getattr(args,"thinking_level","MEDIUM"))
     save_plan(out,plan,batch)
     key=api_key()
     # Exclusive lock survives interruption; only read-only reconcile afterwards.
@@ -372,6 +374,46 @@ def extract_inline(obj):
     if isinstance(inline,dict):inline=inline.get("inlinedResponses")
     if not isinstance(inline,list):raise Block("inline output format unavailable")
     return inline
+
+def response_metadata(item,key):
+    """Accounting is independent of model QA validity, including truncated replies.
+
+    Attribute usage only when REST positional mapping has not been contradicted by
+    returned metadata.key. No error/response is assumed to be free.
+    """
+    unknown={"status":"UNKNOWN_USAGE","billing_dashboard_verified":False}
+    if not isinstance(item,dict):
+        return unknown,[]
+    md=item.get("metadata") or {}
+    if not isinstance(md,dict) or (md.get("key") is not None and md.get("key")!=key):
+        return dict(unknown,usage_reason="RESPONSE_ID_MISMATCH"),[]
+    res=item.get("response")
+    if not isinstance(res,dict):
+        return dict(unknown,usage_reason="NO_GENERATION_RESPONSE"),[]
+    reasons=[]
+    candidates=res.get("candidates",[])
+    if isinstance(candidates,list):
+        for c in candidates:
+            reason=c.get("finishReason") if isinstance(c,dict) else None
+            reasons.append(reason if isinstance(reason,str) and re.fullmatch(r"[A-Z_]{1,80}",reason) else "UNKNOWN")
+    usage=res.get("usageMetadata")
+    if not isinstance(usage,dict):
+        return dict(unknown,usage_reason="NO_PROVIDER_USAGE_METADATA"),reasons
+    nums=[usage.get("promptTokenCount"),usage.get("candidatesTokenCount"),usage.get("thoughtsTokenCount",0)]
+    if any(type(v) is not int or v<0 for v in nums):
+        return dict(unknown,usage_reason="INVALID_OR_MISSING_USAGE_COUNTS"),reasons
+    i,o,t=nums
+    total=usage.get("totalTokenCount")
+    if total is not None and (type(total) is not int or total!=i+o+t):
+        return dict(unknown,usage_reason="PROVIDER_TOTAL_TOKEN_MISMATCH"),reasons
+    tier=usage.get("serviceTier")
+    if tier not in ("standard","flex","priority","unspecified"):
+        tier=None
+    return {"status":"KNOWN_PROVIDER_USAGE","prompt_tokens":i,"output_tokens":o,
+            "thinking_tokens":t,"provider_total_tokens":total,"computed_total_tokens":i+o+t,
+            "reported_service_tier":tier,
+            "estimated_batch_usd":i*INPUT_RATE+(o+t)*OUTPUT_RATE,
+            "billing_dashboard_verified":False},reasons
 
 def validate_result(item,key,plan,parts):
     if not isinstance(item,dict) or item.get("error"):raise Block("provider per-request failure")
@@ -421,12 +463,8 @@ def validate_result(item,key,plan,parts):
         raise Block("PASS conflicts with issues or uncertainty")
     if d=="RETURN_FOR_FIX" and not issues:raise Block("RETURN_FOR_FIX without grounded issue")
     if d=="HOLD_TEXT" and not value["notes"].strip():raise Block("HOLD without explanation")
-    usage=res.get("usageMetadata",{})
-    nums=[usage.get("promptTokenCount"),usage.get("candidatesTokenCount"),usage.get("thoughtsTokenCount",0)]
-    if any(not isinstance(v,int) or isinstance(v,bool) or v<0 for v in nums):
-        return value,{"status":"UNKNOWN_USAGE","billing_dashboard_verified":False}
-    i,o,t=nums
-    return value,{"prompt_tokens":i,"output_tokens":o,"thinking_tokens":t,"estimated_batch_usd":i*INPUT_RATE+(o+t)*OUTPUT_RATE,"billing_dashboard_verified":False}
+    usage,_=response_metadata(item,key)
+    return value,usage
 
 def poll(args):
     out=audit_out(args.out)
@@ -491,25 +529,33 @@ def compile_output(out):
     items=batch["batch"]["inputConfig"]["requests"]["requests"]
     if len(inline)!=len(items):raise Block("inline response count differs from request count")
     # REST documents order identical to requests; independently validate IDs and key per response.
-    statuses={};est=0;known=0
+    statuses={};est=0;known=0;tokens=[0,0,0];finish_counts={}
     progress=[];findings=[]
     for r,request_item in zip(inline,items):
         k=request_item["metadata"]["key"]
         receipt={"talk_id":plan["manifest"]["talk_id"],"span_id":plan["inputs"][k]["span"],"request_key":k,
                  "input_pins":plan["inputs"][k],"plan_sha256":plan["plan_sha256"],"audio_status":"NOT_CERTIFIED",
                  "model":MODEL,"independent_human_semantic_review_required":True}
+        usage,reasons=response_metadata(r,k)
+        receipt.update({"usage":usage,"provider_finish_reasons":reasons})
+        if "estimated_batch_usd" in usage:
+            est+=usage["estimated_batch_usd"];known+=1
+            tokens=[a+usage[k] for a,k in zip(tokens,("prompt_tokens","output_tokens","thinking_tokens"))]
+        # Record per-span finish state separately; a succeeded Batch can contain truncation.
+        finish_key=",".join(reasons) if reasons else "UNKNOWN"
+        finish_counts[finish_key]=finish_counts.get(finish_key,0)+1
         count=0
         try:
-            value,usage=validate_result(r,k,plan,spans[k])
-            receipt.update({"status":value["decision"],"result":value,"usage":usage})
+            value,_=validate_result(r,k,plan,spans[k])
+            receipt.update({"status":value["decision"],"result":value})
             count=len(value["issues"])
             for issue in value["issues"]:
                 findings.append({"talk_id":receipt["talk_id"],"span_id":receipt["span_id"],**issue,
                                  "decision":receipt["status"],"receipt":f'receipts/{receipt["span_id"]}.json',
                                  "independent_review":"REQUIRED"})
-            if "estimated_batch_usd" in usage:est+=usage["estimated_batch_usd"];known+=1
-        except (Block,ValueError,TypeError,KeyError,AttributeError):
-            receipt.update({"status":"HOLD_INVALID_MODEL_RESPONSE","reason":"schema, scope, quote, marker or provider check failed"})
+        except (Block,ValueError,TypeError,KeyError,AttributeError) as exc:
+            receipt.update({"status":"HOLD_INVALID_MODEL_RESPONSE",
+                            "reason":str(exc) if isinstance(exc,Block) else "schema, scope, quote, marker or provider check failed"})
         p=out/"receipts"/(receipt["span_id"]+".json")
         write_json(p,receipt)
         statuses[receipt["status"]]=statuses.get(receipt["status"],0)+1
@@ -517,13 +563,24 @@ def compile_output(out):
                          "text_status":receipt["status"],"issues":count,"audio_status":"NOT_CERTIFIED",
                          "request_sha256":receipt["input_pins"]["request_sha256"],"receipt_sha256":sha(p.read_bytes()),
                          "receipt":f'receipts/{receipt["span_id"]}.json',"independent_review":"REQUIRED",
-                         "estimated_batch_usd":receipt.get("usage",{}).get("estimated_batch_usd","")})
+                         "estimated_batch_usd":usage.get("estimated_batch_usd",""),
+                         "usage_status":usage["status"],"prompt_tokens":usage.get("prompt_tokens",""),
+                         "output_tokens":usage.get("output_tokens",""),"thinking_tokens":usage.get("thinking_tokens",""),
+                         "provider_finish_reasons":finish_key,"qa_failure_reason":receipt.get("reason","")})
     private_csv(out/"review_progress.csv",["talk_id","span_id","review_mode","text_status","issues","audio_status",
-              "request_sha256","receipt_sha256","receipt","independent_review","estimated_batch_usd"],progress)
+              "request_sha256","receipt_sha256","receipt","independent_review","estimated_batch_usd",
+              "usage_status","prompt_tokens","output_tokens","thinking_tokens","provider_finish_reasons","qa_failure_reason"],progress)
     private_csv(out/"candidate_findings.csv",["talk_id","span_id","type","severity","source_lang","source_anchor",
               "target_lang","target_anchor","before","suggested_after","reason","decision","receipt","independent_review"],findings)
     summary={"status":"MODEL_SCREEN_COMPLETE_NOT_RELEASE","requests":len(items),"model_status_counts":statuses,
              "issues":len(findings),"estimated_batch_usd":est if known==len(items) else None,"usage_known":known,
+             "usage_unknown":len(items)-known,"known_cost_subtotal_usd":est,
+             "prompt_tokens":tokens[0] if known==len(items) else None,
+             "output_tokens":tokens[1] if known==len(items) else None,
+             "thinking_tokens":tokens[2] if known==len(items) else None,
+             "total_tokens":sum(tokens) if known==len(items) else None,
+             "known_prompt_tokens":tokens[0],"known_output_tokens":tokens[1],"known_thinking_tokens":tokens[2],
+             "provider_finish_reason_counts":finish_counts,
              "billing_dashboard_verified":False,"audio_status":"NOT_CERTIFIED","plan_sha256":plan["plan_sha256"],
              "provider_response_sha256":prev["provider_response_sha256"],
              "compiled_sha256":{"review_progress.csv":sha((out/"review_progress.csv").read_bytes()),
@@ -541,7 +598,8 @@ def main():
         x.add_argument("--manifest",type=Path,required=True)
         x.add_argument("--reference-dir",type=Path,required=True)
         x.add_argument("--out",type=Path,required=True)
-        x.add_argument("--max-output-tokens",type=int,default=1536)
+        x.add_argument("--max-output-tokens",type=int,default=4096)
+        x.add_argument("--thinking-level",choices=["LOW","MEDIUM"],default="MEDIUM")
         if name=="submit":
             x.add_argument("--max-requests",type=int,required=True)
             x.add_argument("--max-total-tokens",type=int,required=True)
@@ -556,7 +614,7 @@ def main():
     a=p.parse_args()
     try:
         if a.command=="plan":
-            plan,batch,_=build_plan(a.manifest,a.reference_dir,a.max_output_tokens)
+            plan,batch,_=build_plan(a.manifest,a.reference_dir,a.max_output_tokens,a.thinking_level)
             save_plan(audit_out(a.out),plan,batch)
             return 0
         if a.command=="submit":return submit(a)
