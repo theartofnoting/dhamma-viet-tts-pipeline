@@ -2,6 +2,7 @@
 """Offline AON workflow checks. Never calls models, changes sources or publishes."""
 import argparse, csv, hashlib, json, re, sys
 from collections import Counter
+from itertools import combinations
 from pathlib import Path
 
 NAME = re.compile(r"(?P<talk>\d\.\d{3})_Dhamma_Talk_(?P<lang>eng|viet)\.txt$")
@@ -135,6 +136,9 @@ def verify_release(manifest,receipt,root):
             if pin!=item.get("sha256"):raise ValueError()
             pins[a]=pin
         except (ValueError,OSError):errors.append("missing/drift/bad artifact: "+a)
+    # One file must not stand in for two roles, whether by the same path or by a copy.
+    for first,second in combinations(pins,2):
+        if pins[first]==pins[second]:errors.append(f"identical artifacts: {first} and {second}")
     if receipt.get("source_sha256")!=pins:errors.append("receipt not bound to exact artifacts")
     # Evidence must name all five source files; a partial set proves nothing.
     full=pins if len(pins)==len(ARTIFACTS) else None

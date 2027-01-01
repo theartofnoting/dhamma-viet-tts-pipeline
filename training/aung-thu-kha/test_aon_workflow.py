@@ -106,6 +106,19 @@ class TestWorkflow(unittest.TestCase):
   code,result=self.cli();self.assertEqual(code,2);self.assertIn("not safe",result["errors"][0]);self.assertFalse((self.root/"out/release.json").exists())
  def test_no_release_option_writes_none(self):
   self.assertEqual(self.cli(None)[0],0);self.assertFalse((self.root/"out/release.json").exists())
+ def rebind(self,role,item):
+  # Receipt and evidence agree with the manifest, so only the duplicate can cause the HOLD.
+  self.m["artifacts"][role]=item;pins={k:v["sha256"] for k,v in self.m["artifacts"].items()}
+  ref=self.evidence("evidence.json",{**self.doc,"source_sha256":pins});self.r["source_sha256"]=pins
+  self.r["owner_approval"]["reference"]=ref
+  for record in self.r["checks"].values():record["evidence"]=ref
+ def test_same_path_for_two_artifacts(self):
+  self.rebind("vi",dict(self.m["artifacts"]["en"]))
+  self.assertEqual(verify_release(self.m,self.r,self.root)["errors"],["identical artifacts: en and vi"])
+ def test_same_content_under_two_names(self):
+  (self.root/"copy").write_text("raw")
+  self.rebind("timeline",{"path":"copy","sha256":digest(self.root/"copy")})
+  self.assertEqual(verify_release(self.m,self.r,self.root)["errors"],["identical artifacts: raw and timeline"])
  def test_valid_receipts(self):self.assertEqual(self.gate(),"ELIGIBLE_FOR_MANUAL_RELEASE")
  def test_changed_audio(self):
   (self.root/"audio").write_text("different");self.assertEqual(self.gate(),"HOLD")

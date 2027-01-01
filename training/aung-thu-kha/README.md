@@ -47,7 +47,7 @@ Mở [AON_Flash_Audio_Review.ipynb](../translation-burmese/AON_Flash_Audio_Revie
 Chạy dry run trước, kiểm `plan.json`, `review_progress.csv`, `summary.json`, nguồn nào HOLD. Nếu được chủ duyệt chi phí mới, mới đặt RUN_PAID=True, MAX_CALLS, MAX_TOTAL_TOKENS, MAX_USD, key qua Secret Manager. Mặc định Flex MEDIUM; không tự Standard, không tự retranslate, no blind retry. Dùng cùng OUT để resume; không xoá receipt/lock nếu request chưa rõ, đối chiếu usage trước. Giá và quota phải xác minh lúc chạy; số token reserve không phải hóa đơn tuyệt đối. Mỗi lần hoàn thành lưu luôn output/receipt; kết quả UNKNOWN hoặc FAIL không đổi thành PASS. Không tự chạy Apps Script/Colab khi chưa cấp nguồn và hạn mức mới.
 
 ## 6. Phiếu nghiệm thu trước TTS và website
-**Manifest riêng:** `talk_id`; `folder_transfer` true/false, nếu true thêm `adr026_start_middle_end` ba `MATCH`; `artifacts` gồm audio/raw/en/vi/timeline, mỗi mục có `path` tương đối và `sha256`.
+**Manifest riêng:** `talk_id`; `folder_transfer` true/false, nếu true thêm `adr026_start_middle_end` ba `MATCH`; `artifacts` gồm audio/raw/en/vi/timeline, mỗi mục có `path` tương đối và `sha256`. Năm SHA phải khác nhau từng đôi: dùng chung một file, hoặc hai file cùng nội dung, là HOLD.
 
 **Receipt riêng:** cùng `talk_id`; `source_sha256` là map SHA đúng của năm file trên; `author` khác `reviewer`, `reviewer_kind`: `HUMAN`; `issues_open`: 0; `owner_approval` gồm `decision`: `APPROVED`, `approved_by`, `reference`; `checks` có đủ mapping/audio_full/burmese_spelling/en_fidelity/vi_fidelity/omission_addition/polarity_numbers/pali/speaker_privacy/recitation/timestamps/rights/dictionary, mỗi mục `status`: `PASS` và `evidence`.
 
