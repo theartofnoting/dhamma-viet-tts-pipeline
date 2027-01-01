@@ -1,4 +1,4 @@
-"""End-to-end orchestrator: dictionary sync -> pre-flight check -> synthesis -> QA -> optional publish."""
+"""End-to-end orchestrator: dictionary sync -> pre-flight check -> synthesis -> QA. Never publishes."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .cit_tts_engine import (
     audit_pronunciation_paragraphs,
@@ -46,7 +46,6 @@ def run_orchestrator(
     threads: Optional[int] = None,
     sort_order: str = "series_order",
     max_talks: int = 0,
-    on_talk_complete: Optional[Callable[[Dict[str, Any]], Any]] = None,
 ) -> Dict[str, Any]:
     cfg = load_config()
     tts_cfg = cfg["tts"]
@@ -159,10 +158,6 @@ def run_orchestrator(
         }
         if not qa["passed"]:
             raise RuntimeError(f"Post-synthesis QA failed for {tid}: {qa['issues']}")
-        if on_talk_complete is not None:
-            publish_res = on_talk_complete(item)
-            if publish_res is not None:
-                item["publish"] = publish_res
         results.append(item)
 
     return {"status": "completed", "results": results}

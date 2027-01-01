@@ -8,6 +8,7 @@
  *   npm run translate:submit                              one Batch API job (half price, paid tier only)
  *   npm run translate:collect                             wait for that job and write the files
  *
+ * translate:submit needs BOOK_TRANSLATE_MAX_USD, the most the batch and its repairs may cost.
  * Add --content-repo=<folder> when dhamma_content is not beside this repository.
  */
 import "dotenv/config";
@@ -15,6 +16,19 @@ import { type GenerateContentResponse, GoogleGenAI, JobState } from "@google/gen
 import fs from "node:fs";
 import path from "node:path";
 import { BOOKS_ROOT, contentRepo } from "../shared/locations";
+import {
+  assertWithinCap,
+  type Budget,
+  BudgetError,
+  callWithinBudget,
+  costUsd,
+  inputTokenCeiling,
+  maxOutputTokensFor,
+  parseCapUsd,
+  priceFor,
+  type Tokens,
+  usedTokens,
+} from "./budget";
 import {
   assembleTranslation,
   chunkParagraphs,
@@ -51,6 +65,10 @@ if (onlyIndex >= 0 && !only) throw new Error("--only needs part of a path.");
 
 interface BatchState {
   name: string;
+  model: string;
+  maxUsd: number;
+  /** Booked for direct repairs, kept so that a re-run counts them. */
+  repairSpentUsd?: number;
   /** Paragraphs sent per file, in request order. */
   files: { file: string; chunks: string[][] }[];
 }
@@ -87,6 +105,24 @@ function promptFor(file: string, source: string[]) {
   return [{ role: "user", parts: [{ text }] }];
 }
 
+function requestFor(file: string, source: string[]) {
+  const maxOutputTokens = maxOutputTokensFor(source);
+  return { contents: promptFor(file, source), config: { ...config, maxOutputTokens } };
+}
+
+/** The most one request can be billed for. */
+function ceilingFor(file: string, source: string[]): Tokens {
+  const request = requestFor(file, source);
+  return { input: inputTokenCeiling(request), output: request.config.maxOutputTokens };
+}
+
+function batchCeilingUsd(model: string, files: BatchState["files"]): number {
+  const { batch } = priceFor(model);
+  return files
+    .flatMap(({ file, chunks }) => chunks.map((chunk) => costUsd(batch, ceilingFor(file, chunk))))
+    .reduce((sum, usd) => sum + usd, 0);
+}
+
 function readResponse(source: string[], response?: GenerateContentResponse): string[] {
   const candidate = response?.candidates?.[0];
   if (candidate?.finishReason !== "STOP") {
@@ -99,15 +135,31 @@ function readResponse(source: string[], response?: GenerateContentResponse): str
   return assembleTranslation(source, JSON.parse(text) as TranslatedParagraph[]);
 }
 
-async function translateDirect(ai: GoogleGenAI, file: string, source: string[]): Promise<string[]> {
+interface Direct {
+  ai: GoogleGenAI;
+  model: string;
+  /** Wraps each attempt in the spending limit; absent for local direct translation. */
+  guard?: (
+    file: string,
+    source: string[],
+    call: () => Promise<GenerateContentResponse>
+  ) => Promise<GenerateContentResponse>;
+}
+
+async function translateDirect(
+  { ai, model, guard }: Direct,
+  file: string,
+  source: string[]
+): Promise<string[]> {
   for (let attempt = 1; ; attempt += 1) {
     assertBeforeStop();
     try {
-      const contents = promptFor(file, source);
-      return readResponse(source, await ai.models.generateContent({ model: MODEL, contents, config }));
+      const call = () => ai.models.generateContent({ model, ...requestFor(file, source) });
+      return readResponse(source, await (guard ? guard(file, source, call) : call()));
     } catch (err) {
       const status = (err as { status?: number }).status;
-      const permanent = status !== undefined && status !== 429 && status < 500;
+      const permanent =
+        err instanceof BudgetError || (status !== undefined && status !== 429 && status < 500);
       if (permanent || attempt >= MAX_ATTEMPTS) throw err;
       const waitSec = status === 429 ? 30 * attempt : 5 * attempt;
       console.log(`  ${(err as Error).message.slice(0, 200)} — retrying in ${waitSec}s`);
@@ -144,18 +196,20 @@ async function submitBatch(): Promise<void> {
   }
   assertBeforeStop();
   const files = pendingFiles();
-  const src = files.flatMap(({ file, chunks }) =>
-    chunks.map((chunk) => ({ contents: promptFor(file, chunk), config }))
-  );
+  const src = files.flatMap(({ file, chunks }) => chunks.map((chunk) => requestFor(file, chunk)));
   console.log(`${files.length} file(s), ${src.length} request(s) for ${MODEL}.`);
   if (src.length === 0) return;
+  const maxUsd = parseCapUsd(process.env.BOOK_TRANSLATE_MAX_USD);
+  const ceilingUsd = batchCeilingUsd(MODEL, files);
+  assertWithinCap(ceilingUsd, maxUsd);
+  console.log(`Worst case $${ceilingUsd.toFixed(2)} of the $${maxUsd} limit.`);
   const job = await client().batches.create({
     model: MODEL,
     src,
     config: { displayName: "book-drafts-en-vi" },
   });
   if (!job.name) throw new Error("Gemini returned no batch name.");
-  const state: BatchState = { name: job.name, files };
+  const state: BatchState = { name: job.name, model: MODEL, maxUsd, files };
   fs.writeFileSync(BATCH_STATE, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
   console.log(`Submitted ${job.name}.`);
 }
@@ -211,10 +265,43 @@ async function collectBatch(): Promise<void> {
     );
   }
 
+  const model = state.model ?? MODEL;
+  const price = priceFor(model);
+  // A re-run may lower the limit the batch was submitted under, never raise it.
+  const runCap = process.env.BOOK_TRANSLATE_MAX_USD?.trim();
+  const capUsd = Math.min(state.maxUsd ?? 0, runCap ? parseCapUsd(runCap) : Infinity);
+  const requests = state.files.flatMap(({ file, chunks }) => chunks.map((chunk) => ({ file, chunk })));
+  const tokens = { prompt: 0, output: 0, thinking: 0 };
+  let batchUsd = 0;
+  requests.forEach(({ file, chunk }, i) => {
+    const usage = responses[i].response?.usageMetadata;
+    tokens.prompt += usage?.promptTokenCount ?? 0;
+    tokens.output += usage?.candidatesTokenCount ?? 0;
+    tokens.thinking += usage?.thoughtsTokenCount ?? 0;
+    const used = usedTokens(usage);
+    // A request that errored is not billed; an answer without usage counts as its worst case.
+    if (used) batchUsd += costUsd(price.batch, used);
+    else if (responses[i].response) batchUsd += costUsd(price.batch, ceilingFor(file, chunk));
+  });
+  const budget: Budget = {
+    capUsd,
+    spentUsd: batchUsd + (state.repairSpentUsd ?? 0),
+    tokens: { input: 0, output: 0 },
+  };
+  const save = () => {
+    state.repairSpentUsd = budget.spentUsd - batchUsd;
+    fs.writeFileSync(BATCH_STATE, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
+  };
+  const direct: Direct = {
+    ai,
+    model,
+    guard: (file, source, call) =>
+      callWithinBudget(budget, price.direct, ceilingFor(file, source), call, save),
+  };
+
   let index = 0;
   let repairs = 0;
   const failed: string[] = [];
-  const tokens = { prompt: 0, output: 0, thinking: 0 };
   for (const { file, chunks } of state.files) {
     const start = index;
     index += chunks.length;
@@ -222,9 +309,6 @@ async function collectBatch(): Promise<void> {
       const paragraphs: string[] = [];
       for (const [i, chunk] of chunks.entries()) {
         const { response, error } = responses[start + i];
-        tokens.prompt += response?.usageMetadata?.promptTokenCount ?? 0;
-        tokens.output += response?.usageMetadata?.candidatesTokenCount ?? 0;
-        tokens.thinking += response?.usageMetadata?.thoughtsTokenCount ?? 0;
         try {
           if (error) throw new Error(error.message);
           paragraphs.push(...readResponse(chunk, response));
@@ -232,7 +316,7 @@ async function collectBatch(): Promise<void> {
           console.log(`${file} part ${i + 1}: ${(err as Error).message}`);
           repairs += 1;
           if (repairs > MAX_DIRECT_REPAIRS) throw err;
-          paragraphs.push(...(await translateDirect(ai, file, chunk)));
+          paragraphs.push(...(await translateDirect(direct, file, chunk)));
         }
       }
       writeDraft(file, paragraphs);
@@ -242,7 +326,7 @@ async function collectBatch(): Promise<void> {
   }
   fs.rmSync(BATCH_STATE);
   console.log(
-    `Wrote ${state.files.length - failed.length}/${state.files.length} file(s), ${repairs} part(s) needed a direct call. Batch tokens: ${tokens.prompt} in, ${tokens.output} out, ${tokens.thinking} thinking.`
+    `Wrote ${state.files.length - failed.length}/${state.files.length} file(s), ${repairs} part(s) needed a direct call. Batch tokens: ${tokens.prompt} in, ${tokens.output} out, ${tokens.thinking} thinking. Direct-call tokens: ${budget.tokens.input} in, ${budget.tokens.output} out and thinking. Estimated cost $${budget.spentUsd.toFixed(2)} of the $${capUsd} limit.`
   );
   if (failed.length > 0) throw new Error(`Not translated:\n${failed.join("\n")}`);
 }
@@ -256,11 +340,16 @@ if (args.includes("--batch-submit")) {
   console.log(`${files.length} file(s) to translate with ${MODEL}.`);
   const dryRun = args.includes("--dry-run");
   const ai = dryRun || files.length === 0 ? null : client();
+  if (dryRun && files.length > 0) {
+    console.log(`Batch worst case: $${batchCeilingUsd(MODEL, files).toFixed(2)} (direct repairs need more).`);
+  }
   for (const { file, chunks } of files) {
     console.log(`${file} (${chunks.flat().length} paragraphs, ${chunks.length} request(s))`);
     if (!ai) continue;
     const paragraphs: string[] = [];
-    for (const chunk of chunks) paragraphs.push(...(await translateDirect(ai, file, chunk)));
+    for (const chunk of chunks) {
+      paragraphs.push(...(await translateDirect({ ai, model: MODEL }, file, chunk)));
+    }
     writeDraft(file, paragraphs);
   }
 }

@@ -47,11 +47,28 @@ Mở [AON_Flash_Audio_Review.ipynb](../translation-burmese/AON_Flash_Audio_Revie
 Chạy dry run trước, kiểm `plan.json`, `review_progress.csv`, `summary.json`, nguồn nào HOLD. Nếu được chủ duyệt chi phí mới, mới đặt RUN_PAID=True, MAX_CALLS, MAX_TOTAL_TOKENS, MAX_USD, key qua Secret Manager. Mặc định Flex MEDIUM; không tự Standard, không tự retranslate, no blind retry. Dùng cùng OUT để resume; không xoá receipt/lock nếu request chưa rõ, đối chiếu usage trước. Giá và quota phải xác minh lúc chạy; số token reserve không phải hóa đơn tuyệt đối. Mỗi lần hoàn thành lưu luôn output/receipt; kết quả UNKNOWN hoặc FAIL không đổi thành PASS. Không tự chạy Apps Script/Colab khi chưa cấp nguồn và hạn mức mới.
 
 ## 6. Phiếu nghiệm thu trước TTS và website
-Manifest riêng: `talk_id`, `folder_transfer` boolean, nếu true `adr026_start_middle_end` ba MATCH, `artifacts` gồm audio/raw/en/vi/timeline (mỗi mục path tương đối và sha256). Receipt riêng cùng ID và `source_sha256` map hash exact; author khác reviewer (human), `owner_approval`: decision APPROVED, approved_by, reference; `issues_open`: 0; `checks`: từng mục mapping/audio_full/burmese_spelling/en_fidelity/vi_fidelity/omission_addition/polarity_numbers/pali/speaker_privacy/recitation/timestamps/rights/dictionary có status PASS và evidence thật. 
-```bash
-python training/aung-thu-kha/aon_workflow.py --out /path/PRIVATE/release_gate.json gate /path/PRIVATE/manifest.json /path/PRIVATE/review_receipt.json
+**Manifest riêng:** `talk_id`; `folder_transfer` true/false, nếu true thêm `adr026_start_middle_end` ba `MATCH`; `artifacts` gồm audio/raw/en/vi/timeline, mỗi mục có `path` tương đối và `sha256`. Năm SHA phải khác nhau từng đôi: dùng chung một file, hoặc hai file cùng nội dung, là HOLD.
+
+**Receipt riêng:** cùng `talk_id`; `source_sha256` là map SHA đúng của năm file trên; `author` khác `reviewer`, `reviewer_kind`: `HUMAN`; `issues_open`: 0; `owner_approval` gồm `decision`: `APPROVED`, `approved_by`, `reference`; `checks` có đủ mapping/audio_full/burmese_spelling/en_fidelity/vi_fidelity/omission_addition/polarity_numbers/pali/speaker_privacy/recitation/timestamps/rights/dictionary, mỗi mục `status`: `PASS` và `evidence`.
+
+**Bằng chứng phải là file.** Mỗi `checks.<mục>.evidence` và `owner_approval.reference` là `{"path": "...", "sha256": "..."}`. File nằm trong thư mục chứa manifest (đường dẫn tương đối, không `..`, không symlink ra ngoài), không rỗng, SHA khớp. Chữ ghi chú suông không được chấp nhận.
+
+Nội dung file là JSON, một file có thể chứng minh nhiều mục (ví dụ dữ liệu giả, SHA viết tắt):
+```json
+{
+  "talk_id": "1.999",
+  "covers": ["mapping", "audio_full", "owner_approval"],
+  "source_sha256": {"audio": "<sha>", "raw": "<sha>", "en": "<sha>", "vi": "<sha>", "timeline": "<sha>"}
+}
 ```
-Gate kiểm đủ biên nhận + exact bytes; không xác thực người ký hoặc chứng minh nội dung biên nhận là thật. Người chịu trách nhiệm duyệt phải kiểm nguồn/biên nhận độc lập. HOLD không được đưa vào public/TTS. TTS làm theo [OPERATION_HANDBOOK.md](../../OPERATION_HANDBOOK.md), validate-only trước, kiểm bản chữ và timeline với audio TTS, giữ bản gốc bất biến. Chỉ merge nội dung website qua kiểm CI hiện hữu; tuyệt đối không nới audit để cho qua bản chưa đạt.
+`covers` dùng tên mục trong `checks`, và `owner_approval` cho phần chủ duyệt. `source_sha256` phải khớp cả năm file hiện tại, nên sửa một file nguồn thì phải làm lại bằng chứng. Được thêm trường ghi chú khác.
+
+```bash
+python training/aung-thu-kha/aon_workflow.py --out /path/PRIVATE/release_gate.json gate /path/PRIVATE/manifest.json /path/PRIVATE/review_receipt.json --release-manifest /path/PRIVATE/release_manifest.json
+```
+`--release-manifest` (tùy chọn) chỉ ghi khi `ELIGIBLE_FOR_MANUAL_RELEASE`: mã bài, tên và SHA-256 của năm file, SHA của receipt. Không có tên người, email, link hay đường dẫn; vì vậy đừng đặt tên người vào tên file. Khi HOLD, bản cũ tại đúng đường dẫn đó bị xóa (chỉ xóa file do gate tạo). `dhamma_content` chỉ nhận file có tên và SHA khớp manifest này.
+
+Gate kiểm đủ biên nhận + exact bytes; không xác thực người ký hoặc chứng minh nội dung bằng chứng là thật, và không tự publish. Người chịu trách nhiệm duyệt phải kiểm nguồn/biên nhận độc lập. HOLD không được đưa vào public/TTS. Giọng đọc phát hành làm ở `dhamma_content` (`docs/MAKE_VOICES.md`), kiểm bản chữ và timeline với audio, giữ bản gốc bất biến. Chỉ merge nội dung website qua kiểm CI hiện hữu; tuyệt đối không nới audit để cho qua bản chưa đạt.
 
 ## 7. Tiếp quản và kiểm thử
 ```bash
