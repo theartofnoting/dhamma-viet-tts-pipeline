@@ -12,6 +12,7 @@ talks/
 ├── drive-folder.ts        # xem danh sách và tải audio từ Google Drive
 ├── transcribe.ts          # bước 1: audio → chữ Miến
 ├── translate.ts           # bước 2 và 3: Miến → Anh → Việt
+├── transcript-blocks.ts   # tách tiêu đề và các đoạn của một bài
 ├── pali-terms.ts          # bước 4: thuật ngữ Pāli mới cho flashcard
 ├── gemini.ts              # gọi Gemini, thử lại khi lỗi
 ├── website-files.ts       # vị trí các file trong dhamma_content

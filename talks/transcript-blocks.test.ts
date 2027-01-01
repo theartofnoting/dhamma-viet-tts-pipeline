@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { splitTranscriptBlocks } from "./translate";
+import { splitTranscriptBlocks } from "./transcript-blocks";
 
 test("separates the title from the timestamped paragraphs", () => {
   assert.deepEqual(splitTranscriptBlocks("Title\r\n\r\n[00:00] One\n[00:40] Two\n"), {
