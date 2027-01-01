@@ -133,7 +133,7 @@ CURATED: List[Tuple[str, str, bool]] = [
     ("Bhante", "Ban tê", False),
     ("Thera", "Thê ra", False),
     ("Theruppatti", "Thê rúp pát ti", False),
-    ("Arahant", "A la hán", False),
+    ("Arahant", "a ra han", False),
     ("Tu-đà-hān", "Tu đà hoàn", False),
     ("Covid", "Cô vít", False),
     ("email", "i meo", False),
