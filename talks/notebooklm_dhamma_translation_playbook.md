@@ -63,7 +63,7 @@ Hệ thống web (`src/data/lectures.ts`) và bộ kiểm tra CI (`scripts/audit
 3. **Khớp số dòng tuyệt đối:** Tổng số dòng không trống của `_burm.txt`, `_eng.txt` và `_viet.txt` **PHẢI BẰNG NHAU CHÍNH XÁC** (nếu không khớp, `npm run audit:site` sẽ báo lỗi `Line count mismatch`).
 4. **Cấm rò rỉ văn bản thừa:**
    - Không có lời mở đầu/kết thúc hay ghi chú của AI (`Dưới đây là bản dịch...`, `[Note: ...]`, `(Translator's note...)`, `[Xin lỗi...]`).
-   - Phải xóa sạch các số trích dẫn footnote của NotebookLM (`[1]`, `[2]`, `[1, 2]`) và mã neo tạm `[P01]` trước khi lưu file cuối.
+   - Phải xóa sạch các số trích dẫn footnote của NotebookLM, cả dạng có ngoặc (`[1]`, `[1, 2]`) và dạng mất ngoặc khi chép (`phải không 13, 15?`), và mã neo tạm `[P01]` trước khi lưu file cuối.
 5. **Thuần Unicode:**
    - `_eng.txt` và `_viet.txt`: **chỉ chữ Latin + dấu tiếng Việt + dấu Pāli chuẩn** (`ā ī ū ṅ ñ ṭ ḍ ṇ ḷ ṃ`), tuyệt đối không sót chữ Miến/Thái/Ả Rập/Hán.
    - `_burm.txt`: chữ Myanmar Unicode + Latin/Pāli chuẩn, không sót ký tự Thái/Ả Rập.
@@ -208,7 +208,7 @@ Từ bài 4.001 vừa dịch, liệt kê 3–6 thuật ngữ Pāli quan trọng 
 
 1. **Làm sạch file văn bản (Find & Replace dùng Regex trên cả 3 file):**
    - Xóa mã neo tạm ở đầu dòng: thay `^\[P\d+\]\s*` bằng rỗng `""`.
-   - Xóa số footnote NotebookLM nếu bị dính: thay `\s*\[\d+(?:,\s*\d+)*\]` bằng rỗng `""`.
+   - Xóa số footnote NotebookLM: chạy `training/translation-burmese/flash_audio_review/clean_drafts.py` trên bản nháp còn nhãn `[P001 EN]`. Không dùng Find & Replace cho số không có ngoặc, vì dễ xóa nhầm số thật.
 2. **Kiểm tra khớp số dòng:** Đảm bảo 3 file `_burm.txt`, `_eng.txt`, `_viet.txt` có **cùng tổng số dòng không trống** (Dòng 1 = Tiêu đề, Dòng 2..N = Đoạn 1..N-1).
 3. **Cập nhật `public/content/archive.json`:** Dán block JSON từ Phần A và điền đúng `<DRIVE_FILE_ID>` công khai của file MP3 gốc.
 4. **Chạy bộ kiểm tra tự động trước khi commit/push:**

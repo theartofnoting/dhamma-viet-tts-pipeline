@@ -13,7 +13,7 @@
 |---|---|---|---|
 | A. Định danh | Folder 1, 5, 6; Drive/Archive | ADR-026 so đầu–giữa–cuối nội dung, không chỉ MD5/tên/dung lượng. Giữ audio nguyên. | Source mapping xác minh, SHA256, ID, thời lượng. HOLD nếu khác bản/thiếu phép. |
 | B. Tìm bản đã có | Drive, NotebookLM, bản GitHub | Đếm P001…PN, đối chiếu ranh giới, vai người nói, nguồn. Không tự dịch lại nếu đã có. | RAW/EN/VI nguyên văn, riêng từng ngôn ngữ. |
-| C. Chuẩn hóa | Bản gốc và bản nháp | Chỉ sửa lỗi trích dẫn/format có chứng cứ; giữ số thật, Pāli, nguyên đoạn tụng, UNCERTAIN, speaker. | Diff trước/sau, SHA, bản backup; draft có thể lưu ngoài vùng website. |
+| C. Chuẩn hóa | Bản gốc và bản nháp | Chạy `clean_drafts.py`: chỉ sửa lỗi trích dẫn/format có chứng cứ; giữ số thật, Pāli, nguyên đoạn tụng, UNCERTAIN, speaker. | Diff trước/sau, SHA, bản backup; draft có thể lưu ngoài vùng website. |
 | D. Rà văn bản | Cặp EN/VI và RAW, 3 file tham chiếu | Code kiểm cấu trúc, rồi reviewer độc lập so từ Miến đến Anh/Việt. | Phiếu per span PASS/FAIL/UNKNOWN; PASS text không phải PASS audio. |
 | E. Rà audio | Audio exact SHA + RAW + EN/VI | Chọn đoạn nghi vấn trước; TinyASR/NotebookLM/Gemini chỉ là công cụ hỗ trợ. Flash Flex chạy khi được duyệt ngân sách. | Bằng chứng nghe, timestamp thật, lỗi âm/tụng/người nói. Không có mốc thì UNKNOWN. |
 | F. Gate trước phát hành | File pin + phiếu độc lập + quyền/owner approval | `aon_workflow.py gate`; sửa nguồn/rule, kiểm lại các đoạn bị ảnh hưởng. | ELIGIBLE_FOR_MANUAL_RELEASE hoặc HOLD. Không tự publish. |

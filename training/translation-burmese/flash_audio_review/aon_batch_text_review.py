@@ -16,6 +16,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from draft_rules import clean_talk
 
 MODEL = "gemini-3.8-flash"
 BASE = "https://generativelanguage.googleapis.com/v1beta/"
@@ -192,6 +193,13 @@ def build_plan(manifest, refdir, max_output, thinking_level="MEDIUM"):
     if thinking_level not in ("LOW","MEDIUM"):
         raise Block("thinking-level must be LOW or MEDIUM")
     m, spans = load_manifest(manifest)
+    # A reviewer would only be paid to report these again, span after span.
+    try:
+        fixes = clean_talk(spans)[1]
+    except ValueError:
+        raise Block("draft cleaning rules cannot prove a safe result; check this packet by hand") from None
+    if fixes:
+        raise Block(f"{len(fixes)} export artefacts left in the drafts; run clean_drafts.py first")
     tables, pins = refs(refdir)
     requests = []
     inputs = {}

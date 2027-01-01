@@ -8,6 +8,29 @@ Manifest object: talk_id (e.g. 9.999 synthetic), allow_text_review true, review_
 
 Packet headings must be separate exact lines "== P001 RAW ==", "== P001 EN ==", "== P001 VI ==", each followed by original literal text. ENVI_ONLY permits EN and VI only and does not assert Miến fidelity. No held spans are read or sent: do not pass a file containing any held sections. Stale hash, incomplete scope/language, extra or duplicate Pxxx and malformed section markers cause BLOCK. Three existing TSV references are selected by relevance and are hints, not auto replacements.
 
+## Tự dọn bản nháp trước khi rà
+
+`plan`, `submit` và runner đều BLOCK nếu bản Anh/Việt còn rác do xuất file (số chú thích NotebookLM, dấu `\`, nhãn đoạn thừa). Dọn bằng một lệnh, offline, không tốn phí:
+
+```bash
+python clean_drafts.py --queue /private/wave_queue.json --out /private/clean
+```
+
+Sau đó dùng `/private/clean/queue.json`. Cũng nhận `--manifest`, hoặc `--en EN.txt --vi VI.txt [--raw RAW.txt]` cho bản nháp dạng `[P001 EN] … [P001 END]`. File gốc không bị sửa. Notebook Colab chạy bước này tự động.
+
+Mỗi quy tắc trong `draft_rules.py` chỉ có hai kết quả, ghi ở `clean_report.csv`:
+
+| Kết quả | Khi nào | Ví dụ |
+|---|---|---|
+| `FIXED` | Chứng minh được là rác, nên xóa | `phải không 13, 15?` lặp cuối câu, `[1, 2]`, `¹²`, `\.`, `## ENGLISH`, `**P001**` |
+| `ASK_PERSON` | Có thể là lời giảng, nên giữ nguyên và báo người | Số có trong bản Miến, số ở EN và VI khác nhau, thiếu số của bản Miến, lệch số dấu UNCERTAIN, còn chữ Miến, câu lặp |
+
+Số trần không ngoặc chỉ bị coi là chú thích khi đứng cuối câu, có từ hai số trở lên, bản Miến không đọc các số đó, và kiểu này lặp ít nhất ba lần trong đoạn hoặc đã được chứng minh ở đoạn khác cùng bài. Bản Miến không bao giờ bị sửa. Sau mỗi quy tắc, code tự so lại: chữ, tiếng Miến, dấu UNCERTAIN và mọi số khác phải còn nguyên, nếu không thì BLOCK.
+
+Gặp dạng rác mới: thêm quy tắc vào `FIXERS` hoặc `ASKERS`, kèm một test phải bắt được và một test không được đụng vào.
+
+Wave đã gửi trước khi có chốt này vẫn `poll` và `compile` bình thường. Muốn rà lại đoạn của wave đó thì dọn manifest gốc rồi lập kế hoạch mới, không dùng `prepare_retry_queue.py` với chữ chưa dọn.
+
 ## CLI (Python 3.10+ standard library)
 
 1. Offline plan (no API):
