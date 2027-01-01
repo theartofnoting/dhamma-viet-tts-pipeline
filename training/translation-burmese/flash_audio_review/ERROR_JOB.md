@@ -2,6 +2,7 @@
 
 Từ một bảng lỗi, công cụ tự phân loại, nghe lại bằng TinyASR (miễn phí), chỉ dùng Gemini (tốn tiền) khi được phép.
 Nó **không sửa bản nháp và không duyệt gì**: mọi dòng vẫn do người quyết định.
+Muốn chạy bằng cách bỏ phiếu vào Drive thì xem [`PHIEU_VIEC.md`](PHIEU_VIEC.md).
 
 ## Nhánh xử lý (dòng khớp quy tắc đầu tiên thì theo nhánh đó)
 | Nhánh | Nghĩa |
