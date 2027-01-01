@@ -47,21 +47,35 @@ def write_json(p,obj):
 def read_json(p): return json.loads(p.read_text(encoding="utf-8-sig"))
 def norm(s): return re.sub(r"\s+","",s)
 def path_t(val,root): return (root/val).resolve() if not Path(val).is_absolute() else Path(val)
-def parse_draft(s,lang):
-    p=re.compile(r"^\[P(\d{3}) "+lang+r"\]\s*\n([\s\S]*?)^\[P\1 END\]\s*$",re.M)
-    rows=[("P"+m[1],m[2].strip()) for m in p.finditer(s)]
-    if not rows and not re.search(r"^\[P\d{3} (?:EN|VI|END)\]",s,re.M):
-        legacy=list(re.finditer(r"^\\\[P(\d{3})\\\][ \t]*$",s,re.M))
+def parse_draft(text,lang):
+    # Recognize both native unbracketed and bracketed P anchors, plus escaped legacy.
+    # Accept only full matching begin/end sequences, never assume from a suffix.
+    mark=re.compile(r"^(?P<open>\[)?P(?P<id>\d{3}) (?P<kind>EN|VI|END)(?P<close>\])?[ \t]*$")
+    lines=text.splitlines(keepends=True)
+    out={};active=None;body=[]
+    for line in lines:
+        m=mark.fullmatch(line.rstrip("\r\n"))
+        if not m:
+            if active is not None:body.append(line)
+            continue
+        if bool(m['open'])!=bool(m['close']):raise ValueError("unbalanced P marker")
+        tid=m['id'];kind=m['kind'];style=bool(m['open'])
+        if kind==lang:
+            if active is not None or tid in out:raise ValueError("duplicate or nested P span")
+            active=(tid,style);body=[]
+        elif kind=="END":
+            if active!=(tid,style) or not "".join(body).strip():raise ValueError("missing, mismatched or empty P span")
+            out[tid]="".join(body).strip();active=None;body=[]
+        else:raise ValueError("wrong-language P marker")
+    if active is not None:raise ValueError("missing P END")
+    if not out:
+        legacy=list(re.finditer(r"^\\\[P(\d{3})\\\][ \t]*$",text,re.M))
         if legacy:
-            ids=[m[1] for m in legacy]
-            v={f"P{m[1]}":s[m.end():(legacy[i+1].start() if i+1<len(legacy) else len(s))].strip() for i,m in enumerate(legacy)}
-            if ids==[f"{i:03}" for i in range(1,len(ids)+1)] and all(v.values()):return v
-    expected=[f"P{i:03}" for i in range(1,len(rows)+1)]
-    starts=re.findall(r"^\[P(\d{3}) "+lang+r"\]",s,re.M)
-    if not rows or [k for k,_ in rows]!=expected or len(starts)!=len(rows) or any(not v for _,v in rows):
-        raise ValueError("non-contiguous, duplicate, missing or empty indexed passages")
-    return dict(rows)
-
+            out={m[1]:text[m.end():(legacy[i+1].start() if i+1<len(legacy) else len(text))].strip() for i,m in enumerate(legacy)}
+            if len(out)!=len(legacy):raise ValueError("duplicate legacy P marker")
+    if not out or list(out)!=[f"{i:03d}" for i in range(1,len(out)+1)] or not all(out.values()):
+        raise ValueError("missing/duplicated/noncontiguous/empty P spans")
+    return {'P'+k:v for k,v in out.items()}
 def probe_duration(p):
     v=subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(p)],capture_output=True,text=True,check=True)
     dur=float(v.stdout.strip())

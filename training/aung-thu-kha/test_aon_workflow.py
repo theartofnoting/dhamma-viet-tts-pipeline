@@ -45,6 +45,11 @@ class TestWorkflow(unittest.TestCase):
   self.p("eng","text [ORIGINAL RECITATION]");self.p("viet","text");self.assertEqual(audit(self.root)["structural_hold"],1)
  def test_missing_pair(self):
   self.p("eng","text");self.assertEqual(audit(self.root)["structural_hold"],1)
+ def test_mixed_native_and_bracketed(self):
+  for lang in ("eng","viet"):
+   mark={"eng":"EN","viet":"VI"}[lang]
+   (self.root/f"1.001_Dhamma_Talk_{lang}.txt").write_text(f"P001 {mark}\nUNCERTAIN: source\nP001 END\n[P002 {mark}]\ntext\n[P002 END]\n")
+  r=audit(self.root);self.assertEqual(r["structural_ok"],1);self.assertEqual(r["rows"][0]["counts"]["en_spans"],2)
  def test_missing_span(self):
   self.p("eng","text");self.p("viet","text");p=self.root/"1.001_Dhamma_Talk_viet.txt";p.write_text(p.read_text().replace("P001","P002"));self.assertEqual(audit(self.root)["structural_hold"],1)
  def test_legacy_anchor(self):

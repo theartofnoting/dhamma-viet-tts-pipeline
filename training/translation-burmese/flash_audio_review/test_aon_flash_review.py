@@ -62,3 +62,8 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue((r/"out"/"review_progress.csv").exists())
 
 if __name__=="__main__": unittest.main()
+
+class NativeMixedTest(unittest.TestCase):
+    def test_native_and_bracketed(self):
+        from aon_flash_review import parse_draft
+        self.assertEqual(list(parse_draft("P001 EN\ntext\nP001 END\n[P002 EN]\ntext\n[P002 END]\n","EN")),["P001","P002"])
