@@ -1,0 +1,95 @@
+name: AON Flash workflow smoke
+# No generation calls, source data, or paid batch in this workflow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aon-flash-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aon-flash-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Offline unit tests and repository hygiene
+        run: |
+          python -m unittest discover -s training/translation-burmese/flash_audio_review -v
+          python -m unittest discover -s training/aung-thu-kha -v
+          python training/aung-thu-kha/check_repo_hygiene.py
+      - name: Build synthetic input, run actual dry-run entry point
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SMOKE_DIR="$(mktemp -d)"
+          python - <<'PY'
+          import csv, os, pathlib, wave
+          p = pathlib.Path(os.environ["SMOKE_DIR"])
+          with wave.open(str(p/"silence.wav"), "wb") as w:
+              w.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+              w.writeframes(b"\x00\x00" * 16000 * 2)
+          (p/"raw.txt").write_text("SYNTHETIC TEST ONLY", encoding="utf-8")
+          (p/"en.txt").write_text("[P001 EN]\nSynthetic fixture.\n[P001 END]\n", encoding="utf-8")
+          (p/"vi.txt").write_text("[P001 VI]\nMẫu kiểm thử giả.\n[P001 END]\n", encoding="utf-8")
+          with (p/"input.csv").open("w", encoding="utf-8", newline="") as f:
+              w = csv.writer(f)
+              w.writerow(["talk_id","audio","raw","en","vi","source_mapping_verified","allow_audio_review","ranges"])
+              w.writerow(["9.999","silence.wav","raw.txt","en.txt","vi.txt","true","true","[[0,2]]"])
+          PY
+          python training/translation-burmese/flash_audio_review/prepare_manifest.py "$SMOKE_DIR/input.csv" "$SMOKE_DIR/manifest.json"
+          # The runner must remain offline even if a credential exists in repository settings.
+          env -u GEMINI_API_KEY python training/translation-burmese/flash_audio_review/aon_flash_review.py --manifest "$SMOKE_DIR/manifest.json" --out "$SMOKE_DIR/out"
+          python - <<'PY'
+          import csv, json, os, pathlib
+          p = pathlib.Path(os.environ["SMOKE_DIR"])/"out"
+          plan = json.loads((p/"plan.json").read_text())
+          summary = json.loads((p/"summary.json").read_text())
+          rows = list(csv.DictReader((p/"review_progress.csv").open(encoding="utf-8-sig")))
+          assert len(plan["tasks"]) == 1 and not plan["holds"], "unexpected plan"
+          assert summary["chunks"] == 1 and not summary["holds"], "unexpected summary"
+          assert len(rows) == 1 and rows[0]["status"] == "PENDING", "unexpected progress status"
+          assert not list(p.glob("*.attempt.json")), "unexpected API attempt"
+          print("PASS: 1 synthetic clip planned, 0 holds, 0 API generation attempts. Not a translation/audio QA result.")
+          PY
+      - name: Gemini authentication and model metadata only
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.request, urllib.error
+          key = os.environ.get("GEMINI_API_KEY")
+          if not key:
+              sys.exit("BLOCK: GEMINI_API_KEY Actions secret missing or not available to this job")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          model = "gemini-3.8-flash"
+          request = urllib.request.Request(
+              "https://generativelanguage.googleapis.com/v1beta/models/" + model,
+              headers={"x-goog-api-key": key, "Accept": "application/json"},
+              method="GET",
+          )
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
+                  result = json.load(response)
+          except urllib.error.HTTPError as exc:
+              sys.exit(f"BLOCK: model metadata HTTP {exc.code}; no generation attempted")
+          except Exception:
+              sys.exit("BLOCK: model metadata connection/parsing failed; no generation attempted")
+          if result.get("name") != "models/" + model or "generateContent" not in result.get("supportedGenerationMethods", []):
+              sys.exit("BLOCK: model metadata does not advertise expected model/generation method")
+          print("PASS: Gemini secret authenticated; Flash model metadata reachable; no inference request.")
+          PY
