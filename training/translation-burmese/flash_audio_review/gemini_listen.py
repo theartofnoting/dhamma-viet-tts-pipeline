@@ -41,11 +41,11 @@ def prompt(error_id, clip_sha):
     return INSTRUCTION + "\n" + stable({"error_id": error_id, "clip_sha256": clip_sha})
 
 
-def request_body(error_id, clip):
+def request_body(error_id, clip, max_output=MAX_OUTPUT):
     parts = [{"inlineData": {"mimeType": "audio/mpeg", "data": base64.b64encode(clip).decode()}},
              {"text": prompt(error_id, sha(clip))}]
     return {"contents": [{"role": "user", "parts": parts}], "serviceTier": "flex",
-            "generationConfig": {"maxOutputTokens": MAX_OUTPUT, "thinkingConfig": {"thinkingLevel": "LOW"},
+            "generationConfig": {"maxOutputTokens": max_output, "thinkingConfig": {"thinkingLevel": "LOW"},
                                  "responseMimeType": "application/json", "responseJsonSchema": SCHEMA}}
 
 
@@ -55,11 +55,11 @@ def price(model):
     return PRICES[model]
 
 
-def worst_usd(model, seconds):
+def worst_usd(model, seconds, max_output=MAX_OUTPUT):
     rate_in, rate_out = price(model)
     text = len(prompt("E" + "0" * 16, "0" * 64).encode("utf-8"))
     tokens = math.ceil((32 * seconds + text / 2) * 1.15) + 500
-    return (tokens * rate_in + MAX_OUTPUT * rate_out) / 1_000_000
+    return (tokens * rate_in + max_output * rate_out) / 1_000_000
 
 
 def parse_answer(response, error_id, clip_sha):
@@ -96,7 +96,7 @@ def result(receipt, clip, status=None):
             "usd": receipt["spent_usd"] if receipt else 0.0, "called_utc": receipt["called_utc"] if receipt else ""}
 
 
-def listen(candidates, audio, audio_sha, ranges, receipts, budget, max_calls, key, call=http, model=MODEL):
+def listen(candidates, audio, audio_sha, ranges, receipts, budget, max_calls, key, call=http, model=MODEL, max_output=MAX_OUTPUT):
     """candidates: [(id, clip)], clip has a, b, raw, asr. Returns ({id: result}, plan).
 
     Money and call caps count every receipt of this talk, from earlier runs too.
@@ -120,7 +120,7 @@ def listen(candidates, audio, audio_sha, ranges, receipts, budget, max_calls, ke
         if source not in planned and not earlier(ident, source):
             planned.add(source)
             plan["calls"] += 1
-            plan["worst_usd"] += worst_usd(model, b - a)
+            plan["worst_usd"] += worst_usd(model, b - a, max_output)
     stopped = False
     for ident, clip, source in todo:
         before = earlier(ident, source)
@@ -132,7 +132,7 @@ def listen(candidates, audio, audio_sha, ranges, receipts, budget, max_calls, ke
             else:
                 results[ident] = result(before if before["source_key"] == source else None, clip, "HOLD_KHONG_GUI_LAI")
             continue
-        cost = worst_usd(model, clip["b"] - clip["a"])
+        cost = worst_usd(model, clip["b"] - clip["a"], max_output)
         plan["stopped_invalid"] = too_many_invalid(old)
         if (budget <= 0 or stopped or plan["stopped_invalid"] or len(old) >= max_calls
                 or sum(r["reserved_usd"] for r in old) + cost > budget):
@@ -142,7 +142,7 @@ def listen(candidates, audio, audio_sha, ranges, receipts, budget, max_calls, ke
             path = Path(tmp) / "clip.mp3"
             clip_audio(audio, path, clip["a"], clip["b"])
             data = path.read_bytes()
-        body = request_body(ident, data)
+        body = request_body(ident, data, max_output)
         receipt = {"state": "STARTED", "error_id": ident, "clip_sha256": sha(data), "source_key": source, "model": model,
                    "clip_start_sec": clip["a"], "clip_end_sec": clip["b"],
                    "called_utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),

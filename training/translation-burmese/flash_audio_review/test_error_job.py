@@ -813,7 +813,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("inputs.max_usd != '0' && secrets.GEMINI_API_KEY", job)
         self.assertIn('--out "$RUNNER_TEMP/', job)
         for line in self.TEXT.splitlines():  # inputs reach scripts through env only
-            if "inputs." in line and not line.lstrip().startswith("if:"):
+            if "inputs." in line and not line.lstrip().startswith(("if:", "run-name:")):
                 self.assertRegex(line, r"^ +[A-Z_]+: \$\{\{ inputs\.")
 
     @unittest.skipUnless(shutil.which("bash") and shutil.which("awk"), "bash or awk is missing")
