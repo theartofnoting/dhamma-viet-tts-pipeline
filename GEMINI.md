@@ -43,6 +43,7 @@ Bạn (AI Agent hoặc người vận hành) phải đọc tệp này **trước
 | Kiểm định chất lượng file MP3 (`ffprobe`, loudness, cắt clip 30s) | [`skills/audio-quality-audit/SKILL.md`](skills/audio-quality-audit/SKILL.md) | [`pipeline/qa_audio.py`](pipeline/qa_audio.py) |
 | Đăng giọng đọc lên website (không làm ở kho này) | [`docs/MAKE_VOICES.md`](https://github.com/theartofnoting/dhamma_content/blob/main/docs/MAKE_VOICES.md) của `dhamma_content` | — |
 | Chép lời tiếng Miến và dịch pháp thoại sang Anh/Việt | [`skills/talk-translation/SKILL.md`](skills/talk-translation/SKILL.md) | [`talks/`](talks) |
+| Tự dọn số chú thích và rác xuất file trong bản nháp pháp thoại (miễn phí) | [`BATCH_TEXT_REVIEW.md`](training/translation-burmese/flash_audio_review/BATCH_TEXT_REVIEW.md) | [`clean_drafts.py`](training/translation-burmese/flash_audio_review/clean_drafts.py), [`draft_rules.py`](training/translation-burmese/flash_audio_review/draft_rules.py) |
 | Dịch sách Anh → Việt bằng Gemini batch (**tốn tiền**, cần chủ trang đồng ý) | [`skills/book-translation/SKILL.md`](skills/book-translation/SKILL.md) | [`books/import/`](books/import), [`books/translate/`](books/translate) |
 | Dò lỗi chữ trong sách bằng quy tắc (miễn phí) | [`books/README.md`](books/README.md) | [`books/check/`](books/check) |
 | Đọc đối chiếu bản dịch sách, sửa chỗ đã duyệt | [`skills/book-translation-review/SKILL.md`](skills/book-translation-review/SKILL.md) | [`books/review/`](books/review) |
