@@ -9,7 +9,7 @@ Bạn (AI Agent hoặc người vận hành) phải đọc tệp này **trước
 - **Kho Giải Pháp Riêng Tư (`theartofnoting/dhamma-viet-tts-pipeline`)**: Chứa mã nguồn pipeline Python, từ điển phát âm Pāli/Miến (`dictionaries/`), quy trình kiểm định âm thanh (`pipeline/qa_audio.py`), bộ kỹ năng (`skills/`), trình cài đặt máy cá nhân (`scripts/`) và Notebook Google Colab GPU (`colab/Dhamma_Viet_TTS_Colab.ipynb`).
 - **Kho Web Công Khai (`theartofnoting/dhamma_content`)**: Kho chứa trang web tĩnh GitHub Pages (`theartofnoting.com`). Pipeline đọc bản chép lời `*_viet.txt` từ kho này, kiểm tra từ điển SSOT, tổng hợp giọng đọc, kiểm định chất lượng và gửi **Pull Request** cập nhật file audio/metadata.
 
-**Chia việc (chủ trang quyết định 1/1/2027):** mọi việc **dịch và kiểm tra bản dịch** làm ở kho này (`talks/`, `books/`). Việc tạo **giọng đọc** bằng WaveNet ở lại `dhamma_content` (`docs/MAKE_VOICES.md`). Không thêm script dịch vào `dhamma_content`.
+**Chia việc (chủ trang quyết định 1/1/2027):** mọi việc **dịch và kiểm tra bản dịch** làm ở kho này (`talks/`, `books/`). Việc tạo **giọng đọc** ở lại `dhamma_content` (`docs/MAKE_VOICES.md`). Không thêm script dịch vào `dhamma_content`.
 
 ---
 
