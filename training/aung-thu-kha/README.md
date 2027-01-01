@@ -60,3 +60,13 @@ python -m unittest discover -s training/translation-burmese/flash_audio_review -
 python training/aung-thu-kha/check_repo_hygiene.py
 ```
 CI chạy offline, không gọi Gemini. Khi runtime mất kết nối: xem TASKS/CSV/receipt, kiểm lại hash, tiếp đoạn chưa hoàn thành; không chạy lại phần đã có hoặc tạo phí lặp. Cập nhật nguồn, output, tiến độ thực tế; không xem đơn vị giao việc là đã hoàn thành. Không có dữ liệu/credential thì HOLD thay vì đoán.
+
+## 8. Báo cáo phần còn thiếu, đối chiếu ba tab
+
+Xuất từng tab TALK_REVIEW, SPAN_QUEUE, TASKS thành CSV riêng. Chạy từ repo pipeline, output ngoài repo:
+
+```bash
+python training/aung-thu-kha/report_gaps.py --talks /path/PRIVATE/TALK_REVIEW.csv --spans /path/PRIVATE/SPAN_QUEUE.csv --tasks /path/PRIVATE/TASKS.csv --outdir /path/PRIVATE/gap_snapshot
+```
+
+Tạo `talk_gap_report.csv` (mỗi bài: trạng thái nguồn, kế hoạch trừ số đã rà, mã P chưa có dòng SPAN_QUEUE, task và bước tiếp) và `gap_summary.json` (đếm, schema, duplicate, pin snapshot). Chỉ ghi nhận chênh lệch sổ: thiếu dòng SPAN_QUEUE không chứng minh thiếu bản dịch; không tự thêm PASS hoặc phiên bản mới. Các giá trị gate trống/HOLD không được coi là chứng nhận. Tạo thư mục snapshot mới mỗi lần; không commit dữ liệu riêng. Chạy script miễn phí, không gọi API.
