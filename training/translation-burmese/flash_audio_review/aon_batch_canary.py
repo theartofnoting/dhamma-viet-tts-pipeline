@@ -65,7 +65,11 @@ def display_name(obj):
     return metadata(obj).get("displayName", obj.get("displayName"))
 
 def batch_state(obj):
-    return metadata(obj).get("state", obj.get("state", "UNKNOWN"))
+    state = metadata(obj).get("state") or obj.get("state", "UNKNOWN")
+    # The REST API documents BATCH_STATE_*, SDKs also expose JOB_STATE_*.
+    if isinstance(state, str) and state.startswith("BATCH_STATE_"):
+        return "JOB_STATE_" + state.removeprefix("BATCH_STATE_")
+    return state
 
 def validate_name(obj):
     value = obj.get("name", "")
@@ -205,6 +209,9 @@ def run(out, submit, poll_seconds):
         else:
             raise Block("no existing canary job; poll-only, no generation")
         receipt["job_fingerprint"] = hashlib.sha256(name.encode()).hexdigest()
+        expected_pin = os.environ.get("AON_EXPECTED_JOB_FINGERPRINT")
+        if expected_pin and receipt["job_fingerprint"] != expected_pin:
+            raise Block("existing operation fingerprint differs from authorized canary")
         save(out, dict(receipt, status="BATCH_ACCEPTED_OR_EXISTING"))
         deadline = time.monotonic() + poll_seconds
         while True:
@@ -217,7 +224,8 @@ def run(out, submit, poll_seconds):
             if state in TERMINAL or obj.get("error"):
                 raise Block(f"provider terminal failure: {state}")
             if state not in PENDING:
-                raise Block("unknown provider state; no retry submission")
+                safe_state = state if isinstance(state, str) and re.fullmatch(r"[A-Z_]{1,80}", state) else "UNRECOGNIZED"
+                raise Block(f"unknown provider state {safe_state}; no retry submission")
             if time.monotonic() >= deadline:
                 save(out, dict(receipt, status="WAIT_PROVIDER_NOT_PASS", provider_state=state))
                 return 0
