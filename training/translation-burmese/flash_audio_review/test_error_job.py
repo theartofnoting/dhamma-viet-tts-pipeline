@@ -796,6 +796,39 @@ class AppsScriptTests(Base):
         with self.assertRaisesRegex(Block, "joined parts"):
             run.run_job(job, self.tmp / "o2", engine=lambda: asr, compare_from=result)
 
+class WorkflowTests(unittest.TestCase):
+    TEXT = (HERE.parents[2] / ".github/workflows/aon-error-job.yml").read_text(encoding="utf-8")
+
+    def test_public_repository_rules(self):
+        smoke, job = self.TEXT.split("\n  run:\n")
+        self.assertNotIn("upload-artifact", self.TEXT)
+        self.assertNotIn("secrets.", smoke)
+        for needed in ("permissions:\n  contents: read", "cancel-in-progress: false"):
+            self.assertIn(needed, self.TEXT)
+        self.assertEqual(self.TEXT.count("persist-credentials: false"), self.TEXT.count("actions/checkout@"))
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", job)
+        self.assertIn("needs: smoke", job)
+        self.assertIn("actions/cache/restore@", job)  # the private job never saves a cache
+        self.assertNotIn("actions/cache@", job)
+        self.assertIn("inputs.max_usd != '0' && secrets.GEMINI_API_KEY", job)
+        self.assertIn('--out "$RUNNER_TEMP/', job)
+        for line in self.TEXT.splitlines():  # inputs reach scripts through env only
+            if "inputs." in line and not line.lstrip().startswith("if:"):
+                self.assertRegex(line, r"^ +[A-Z_]+: \$\{\{ inputs\.")
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("awk"), "bash or awk is missing")
+    def test_input_check_rejects_bad_values(self):
+        block = self.TEXT.split("- name: Check the inputs")[1].split("        run: |\n")[1].split("      - uses:")[0]
+        script = "\n".join(line[10:] for line in block.splitlines())
+
+        def code(talk="9.999", usd="0", calls="0"):
+            env = dict(os.environ, TALK=talk, MAX_USD=usd, MAX_CALLS=calls)
+            return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode
+
+        self.assertEqual((code(), code(usd="0.25", calls="50"), code(usd="5")), (0, 0, 0))
+        for bad in ({"talk": "9.99"}, {"talk": "9.999; id"}, {"usd": "6"}, {"usd": "-1"}, {"usd": "1e3"}, {"calls": "x"}):
+            self.assertNotEqual(code(**bad), 0, bad)
+
 
 if __name__ == "__main__":
     unittest.main()
