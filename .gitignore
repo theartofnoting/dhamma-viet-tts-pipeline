@@ -47,3 +47,7 @@ training/**/data/
 # Only header-only templates allowed in training CSV
 !training/**/input_example.csv
 !training/**/drive_inventory_example.csv
+
+# Books (Node tools)
+node_modules/
+books/review/results/*/parts/

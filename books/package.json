@@ -1,0 +1,25 @@
+{
+  "name": "dhamma-books",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "translate": "tsx translate/translate-drafts.ts",
+    "translate:submit": "tsx translate/translate-drafts.ts --batch-submit",
+    "translate:collect": "tsx translate/translate-drafts.ts --batch-collect",
+    "check-text": "tsx check/check-text.ts",
+    "review:split": "tsx review/review.ts split",
+    "review:verify": "tsx review/review.ts verify",
+    "review:apply": "tsx review/review.ts apply",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test translate/*.test.ts check/*.test.ts review/*.test.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "dotenv": "^17.2.3",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,50 @@
+# Checks the text of the books on theartofnoting.com with fixed rules. No AI, no key, no cost.
+name: Books - check text
+
+on:
+  workflow_dispatch:
+    inputs:
+      book:
+        description: "Book id, or empty for every book"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 3 * * 1" # Mondays
+  push:
+    paths:
+      - "books/check/**"
+      - "books/shared/**"
+      - ".github/workflows/books-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check-text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: books
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: theartofnoting/dhamma_content
+          path: dhamma_content
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund
+      - name: Check the books
+        env:
+          BOOK: ${{ inputs.book }}
+        run: npm run check-text -- --book="$BOOK" --report=report.md
+      - name: Keep the full report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: book-text-report
+          path: books/report.md
+          if-no-files-found: ignore
