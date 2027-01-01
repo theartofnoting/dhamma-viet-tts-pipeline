@@ -1,0 +1,49 @@
+﻿Disclosure & Scope
+1. Access: Only the indexed transcript of 1.032_original.mp3 is accessible; the raw MP3 audio file itself is not accessible, so audio timestamps (including the 4:31 total duration), speaker changes, and any unindexed or inaudible segments cannot be independently verified.
+2. Gaps:
+3. Opening gap: The retrieved transcript begins mid-verse (ဓမ္မာနုဓမ္မပိပတိညာဗုဒ္ဓံစေမိ...), so any preceding opening words or verses are not present in the indexed transcript.
+4. Mid-transcript transition: There is a segment boundary between the third A-mya / Sādhu round (...ကဓုသာဓုသာဓုသာဓု) and the closing cue (ကဲဗုဒ္ဓသာသနာစည်းတူ...); any intervening audio (if any) is not present in the retrieved text.
+5. ASR corruption: Multiple Pāli and Burmese phrases contain speech-recognition garbling, preserved verbatim and marked with [UNCERTAIN: ...].
+6. Private content: None detected in the retrieved transcript.
+7. Exact ending: ဗုဒ္ဓသာသနံစည်းဒိဋ္ဌာန်းသာဓုသာဓုသာဓု
+Raw Indexed Transcript (1.032_original.mp3)
+P001 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ဓမ္မာနုဓမ္မပိပတိညာဗုဒ္ဓံစေမိ
+P002 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ဣမာယဓမ္မာနုဓမ္မပိပတိယဓမ္မံမိန္ဓိမာယ
+P003 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ဓမ္မာနုဓမ္မပိပတ္တိယသံဃံဦးစေမိ
+P004 ORIGINAL RECITATION AUDIO
+UNCERTAIN: သမ္မာယဓမ္မာနုဓမ္မဓ အဓိပတ္တိယဤလောကုတ္တရာတရားကိုးပါးUNCERTAIN: အားလျှော်သောရှစ်ပဋိပတ်ဖြင့်ဗုဒ္ဓံမြတ်စွာဘုရားကိုUNCERTAIN: ဦးစေမိပူဇော်ပါ၏အရှင်ဘုရား
+P005 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ဓမ္မာနုဓမ္မပတ္တိပတ္တိယဤလောကုတ္တရာတရားကိုးပါးအားလျော်သောUNCERTAIN: ကျင့်သုံး မောပေးပတ်ဖြင့်တရားတော်မြတ်ကိုUNCERTAIN: ဖူစေမိပူဇော်ပါ၏အရှင်ဘုရား
+P006 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ဣရဓမ္မာနုဓမ္မပိပတိယဤလောကုတ္တရာတရားကိုးပါးအားလျော်သောUNCERTAIN: ချစ်ပဋိပတ်ဖြင့်သံဃံသံဃာတော်မြတ်ကိုUNCERTAIN: ဦးစေမိမိ ပူဇော်ပါ၏အရှင်ဘုရား
+P007 ORIGINAL RECITATION AUDIO
+ဤသို့ပြုရာUNCERTAIN: မြတ်ပုံးများကြောင့်ဘေးမဲ့မည်သည်UNCERTAIN: ရွှေပြည်ထုံးခြောက်လမ်းမကောက်ဘဲUNCERTAIN: ရောက်ရပါလည်း
+P008 ORIGINAL RECITATION AUDIO
+ရန်မာန်အပေါင်းမကောင်းဟူသမျှမတွေ့ရဘဲUNCERTAIN: ကမ္ဘာဣစ္ဆာမင်္ဂလာကိုUNCERTAIN: ရွယ်ကာတားတိုင်းစေသော
+P009 ORIGINAL RECITATION AUDIO
+ယနေ့ယခုUNCERTAIN: ပြုပြုသမျှကကိုမိဘUNCERTAIN: ဆရာရောဟ နှင့်ကိုယ်မှာစောင့်ကြပ်ကိုယ်စောင့်UNCERTAIN: နတ်ကာအရင်းစ၍ရှိသမျှအလုံးစုံUNCERTAIN: ဘုံ၃၁ပြေးဖြစ်သမျှUNCERTAIN: ဝေနေယူရကြပါစေဘေးငါ့ဝေသည့်များတွေသာဓုခေါ်စေသော
+P010 ORIGINAL RECITATION AUDIO
+UNCERTAIN: အမျှအမယူတော်မူကြပါကုန်လော့။
+P011 ORIGINAL RECITATION AUDIO
+သာဓုသာဓုသာဓုသာဓု
+P012 ORIGINAL RECITATION AUDIO
+UNCERTAIN: အများအမျှယူတော်မူကြပါUNCERTAIN: ကုန်လော။
+P013 ORIGINAL RECITATION AUDIO
+သာဓုသာဓုသာဓု။
+P014 ORIGINAL RECITATION AUDIO
+UNCERTAIN: အမြန် အမြူတော်မူကြပါကုန်လော
+P015 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ကဓုသာဓုသာဓုသာဓု
+P016 ORIGINAL RECITATION AUDIO
+ကဲဗုဒ္ဓသာသနာUNCERTAIN: စည်းတူသုံးကြိမ်UNCERTAIN: ညာဖြာဖြာရွတ်ဆိုတရားသိမ်းရအောင်နော်
+P017 ORIGINAL RECITATION AUDIO
+ဗုဒ္ဓသာသနံစိရံUNCERTAIN: တိဋ္ဌိတိ
+P018 ORIGINAL RECITATION AUDIO
+UNCERTAIN: ဗုဒ္ဓသာသနာစည်းစမ်းသိထု
+P019 ORIGINAL RECITATION AUDIO
+ဗုဒ္ဓသာသနံUNCERTAIN: စည်းဒိဋ္ဌာန်း
+P020 ORIGINAL RECITATION AUDIO
+သာဓုသာဓုသာဓု
