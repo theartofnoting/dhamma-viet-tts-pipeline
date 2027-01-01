@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "synthetic_template_only": true,
+  "task_key": "SYNTHETIC-001",
+  "talk_id": "EXAMPLE",
+  "owner": "AUTHOR",
+  "reviewer": "INDEPENDENT_REVIEWER",
+  "scope_spans": ["P001"],
+  "held_spans": ["P002"],
+  "inputs": {
+    "raw": {"locator": "PRIVATE_LOCATOR", "sha256": "UNKNOWN"},
+    "en": {"locator": "PRIVATE_LOCATOR", "sha256": "UNKNOWN"},
+    "vi": {"locator": "PRIVATE_LOCATOR", "sha256": "UNKNOWN"},
+    "audio": {"locator": "PRIVATE_LOCATOR", "sha256": "UNKNOWN"}
+  },
+  "coverage": {"total_spans": null, "reviewed_spans": [], "not_reviewed_spans": []},
+  "findings": [],
+  "finding_example": {
+    "span": "P001",
+    "language": "VI",
+    "source_anchor": "EXAMPLE_LOCATOR",
+    "source_excerpt": "SYNTHETIC",
+    "before": "old phrase",
+    "after": "new phrase",
+    "severity": "PENDING",
+    "reason": "EXAMPLE_ONLY",
+    "independent_decision": "NOT_REVIEWED"
+  },
+  "outputs": {
+    "candidate_en": {"locator": "UNKNOWN", "sha256": "UNKNOWN"},
+    "candidate_vi": {"locator": "UNKNOWN", "sha256": "UNKNOWN"},
+    "delta_spec_locator": "UNKNOWN",
+    "structural_result_locator": "UNKNOWN",
+    "receipt_locator": "PRIVATE_LOCATOR"
+  },
+  "audio_checks": [],
+  "audio_check_example": {
+    "span": "P001",
+    "start_ms": null,
+    "end_ms": null,
+    "heard_text": "UNKNOWN",
+    "speaker": "UNKNOWN",
+    "recitation": "UNKNOWN"
+  },
+  "gates": {
+    "text": "NOT_REVIEWED",
+    "structural": "NOT_RUN",
+    "audio": "HOLD",
+    "timing": "HOLD",
+    "role_privacy": "HOLD",
+    "rights": "HOLD",
+    "tts": "HOLD",
+    "public": "HOLD"
+  },
+  "blockers": [],
+  "next_action": "UNKNOWN",
+  "updated_at": "UNKNOWN"
+}
