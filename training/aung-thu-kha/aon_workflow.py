@@ -15,22 +15,36 @@ def digest(p):
         for c in iter(lambda:f.read(1024*1024),b""):h.update(c)
     return h.hexdigest()
 def parse(text,lang):
-    matches=list(re.finditer(r"^\[P(\d{3}) "+lang+r"\][ \t]*\r?\n([\s\S]*?)^\[P\1 END\][ \t]*$",text,re.M))
-    # Legacy drafts have a start-only escaped anchor; accept only a fully contiguous sequence.
-    if not matches and not re.search(r"^\[P\d{3} (?:EN|VI|END)\]",text,re.M):
+    # Recognize both native unbracketed and bracketed P anchors, plus escaped legacy.
+    # Accept only full matching begin/end sequences, never assume from a suffix.
+    mark=re.compile(r"^(?P<open>\[)?P(?P<id>\d{3}) (?P<kind>EN|VI|END)(?P<close>\])?[ \t]*$")
+    lines=text.splitlines(keepends=True)
+    out={};active=None;body=[]
+    for line in lines:
+        m=mark.fullmatch(line.rstrip("\r\n"))
+        if not m:
+            if active is not None:body.append(line)
+            continue
+        if bool(m['open'])!=bool(m['close']):raise ValueError("unbalanced P marker")
+        tid=m['id'];kind=m['kind'];style=bool(m['open'])
+        if kind==lang:
+            if active is not None or tid in out:raise ValueError("duplicate or nested P span")
+            active=(tid,style);body=[]
+        elif kind=="END":
+            if active!=(tid,style) or not "".join(body).strip():raise ValueError("missing, mismatched or empty P span")
+            out[tid]="".join(body).strip();active=None;body=[]
+        else:raise ValueError("wrong-language P marker")
+    if active is not None:raise ValueError("missing P END")
+    if not out:
         legacy=list(re.finditer(r"^\\\[P(\d{3})\\\][ \t]*$",text,re.M))
-        ids=[m[1] for m in legacy]
-        if ids and ids==[f"{i:03d}" for i in range(1,len(ids)+1)]:
-            result={m[1]:text[m.end():(legacy[i+1].start() if i+1<len(legacy) else len(text))].strip() for i,m in enumerate(legacy)}
-            if all(result.values()):return result
-    ids=[m[1] for m in matches]
-    starts=re.findall(r"^\[P(\d{3}) "+lang+r"\]",text,re.M)
-    ends=re.findall(r"^\[P(\d{3}) END\]",text,re.M)
-    if not ids or ids!=[f"{i:03d}" for i in range(1,len(ids)+1)] or ids!=starts or ids!=ends or any(not m[2].strip() for m in matches):
+        if legacy:
+            out={m[1]:text[m.end():(legacy[i+1].start() if i+1<len(legacy) else len(text))].strip() for i,m in enumerate(legacy)}
+            if len(out)!=len(legacy):raise ValueError("duplicate legacy P marker")
+    if not out or list(out)!=[f"{i:03d}" for i in range(1,len(out)+1)] or not all(out.values()):
         raise ValueError("missing/duplicated/noncontiguous/empty P spans")
-    return {m[1]:m[2] for m in matches}
+    return out
 def markers(s):
-    return {"uncertain":len(re.findall(r"(?m)(?:\[UNCERTAIN\b|^UNCERTAIN[ \t]*:)",s)), "recitation":len(re.findall(r"\[ORIGINAL RECITATION(?:[^\]\n]*?)\\?\]",s,re.I))}
+    return {"uncertain":len(re.findall(r"(?:\bUNCERTAIN[ \t]*:|\[UNCERTAIN(?:\\)?\])",s)), "recitation":len(re.findall(r"\[ORIGINAL RECITATION(?:[^\]\n]*?)\\?\]",s,re.I))}
 def audit(folder):
     pairs={}; findings=[]
     for p in sorted(Path(folder).glob("*.txt")):
