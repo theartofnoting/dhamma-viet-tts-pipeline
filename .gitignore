@@ -33,3 +33,17 @@ preview_clips/
 *.tmp.*
 *.log
 .DS_Store
+
+# Training data and model artifacts (private; never commit)
+training/**/*.zip
+training/**/*.jsonl
+training/**/*.csv
+training/**/*.flac
+training/**/*.safetensors
+training/**/*.pt
+training/**/*.tzf*
+training/**/data/
+
+# Only header-only templates allowed in training CSV
+!training/**/input_example.csv
+!training/**/drive_inventory_example.csv

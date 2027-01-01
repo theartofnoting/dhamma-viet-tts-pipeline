@@ -1,6 +1,10 @@
-# Dhamma Vietnamese TTS Pipeline (Private Solution Repo)
+# Dhamma Vietnamese TTS Pipeline
 
 Hệ thống tự động hóa **tổng hợp giọng đọc Pháp thoại tiếng Việt** miễn phí API (`Cuongyd196/cit-voice-studio` / VieNeu-TTS v3 Turbo), chuẩn hóa **phát âm Pāli & tiếng Miến**, kiểm định chất lượng âm thanh tự động (QA) và xuất bản sang trang web `theartofnoting/dhamma_content`.
+
+## Aung Thu Kha — rà nguồn, bản dịch và chất lượng
+
+[Hướng dẫn vận hành đầy đủ](training/aung-thu-kha/README.md) · [Flash QA Colab](training/translation-burmese/AON_Flash_Audio_Review.ipynb) · [Training & benchmark](training/README.md). Repo công khai; chỉ lưu code, tài liệu, tham chiếu và benchmark tổng hợp. Input/audio/biên nhận/keys giữ riêng; không tự chạy API tính phí hay xuất bản bản chưa kiểm.
 
 ## Kiến trúc tổng quan
 
