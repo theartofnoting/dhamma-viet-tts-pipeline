@@ -38,3 +38,7 @@ Mỗi task trả biên nhận theo từng Pxxx: nguồn exact/file hash (nếu k
 Sau **mỗi task**: lưu file và receipt vào thư mục riêng; ghi đúng row TASKS I–O; cập nhật TALK_REVIEW/SPAN_QUEUE chỉ những coverage thật thay đổi. Đọc lại row và SHA output. Handoff CSV giữ ổn định tên/ID, cập nhật từ live ledger mỗi batch; file START_HERE mô tả task hoàn thành, cursor, blockers và nguồn/output. Không ghi đè lịch sử, không xoá nguồn, không tạo thêm task trùng. Nếu hết quota hoặc runtime ngắt, lưu kết quả đã có, task key/span cuối, exact input/output pin, trạng thái UNKNOWN của việc chưa xác minh; agent tiếp theo chỉ làm phần còn thiếu. Không gửi private data lên GitHub.
 
 **Tiêu chí pilot bàn giao:** reviewer mới chỉ được file START_HERE và một task key; tự tìm đúng packet, kiểm hash/scope, trả receipt riêng và nêu blocker thực; không cần đọc lịch sử chat. Chỉ khi có output thật và source readback mới báo kết quả. Xem `README.md` để biết nguồn → QA → release gate.
+
+## Quy trình QA chuẩn và kiểm delta bằng code
+
+Đọc [QA_WORKFLOW_STANDARD.md](QA_WORKFLOW_STANDARD.md) trước khi giao việc; dùng [mẫu CSV](QA_ASSIGNMENT_TEMPLATE.csv), [mẫu biên nhận](QA_RECEIPT_TEMPLATE.json) và [hướng dẫn kiểm delta](EXACT_DELTA_GUIDE.md). Các file mẫu không chứa dữ liệu thật. Chạy verifier sau review độc lập, không đồng nhất structural PASS với chất lượng toàn bài.
