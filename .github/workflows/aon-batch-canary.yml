@@ -1,0 +1,48 @@
+name: AON Batch QA canary
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aon-batch-canary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aon-batch-qa-canary-20270101
+  cancel-in-progress: false
+jobs:
+  batch-canary:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline Batch tests and code-only hygiene
+        run: |
+          python -m unittest discover -s training/translation-burmese/flash_audio_review -p test_aon_batch_canary.py -v
+          python training/aung-thu-kha/check_repo_hygiene.py
+      - name: One synthetic paid Batch canary or poll existing job
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AUTHORIZED_INITIAL_PUSH: ${{ github.event_name == 'push' && github.event.before == 'ba256f00b16e564ce34e9fe3f712aa446c93d064' && github.run_attempt == 1 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--out "$RUNNER_TEMP/aon-batch-canary" --poll-seconds 1200)
+          if [ "$AUTHORIZED_INITIAL_PUSH" = "true" ]; then
+            args+=(--submit)
+          fi
+          python training/translation-burmese/flash_audio_review/aon_batch_canary.py "${args[@]}"
+      - name: Preserve synthetic receipt (no private source or credential)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aon-batch-canary-receipt
+          path: ${{ runner.temp }}/aon-batch-canary/receipt.json
+          if-no-files-found: ignore
+          retention-days: 7
