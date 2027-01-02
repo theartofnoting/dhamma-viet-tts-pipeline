@@ -32,7 +32,7 @@ Xuất TALK_REVIEW ra CSV riêng; không lưu CSV thật trong repo. Cột tổn
 ```bash
 python training/aung-thu-kha/refresh_references.py ../dhamma_content training/aung-thu-kha/references
 ```
-Script xuất đúng ba TSV; Flash chọn tối đa 30 mục liên quan mỗi bảng, gửi nhãn nguồn và không tự thay thế. Dùng checkout content đã pin commit.
+Script xuất đúng ba TSV; Flash chọn tối đa 30 mục liên quan mỗi bảng, gửi nhãn nguồn và không tự thay thế. Dùng checkout content đã pin commit. Các nghĩa Pāli kiểm từ văn bản chuẩn và không có dữ liệu phát âm được lưu trong danh sách `PALI_TRANSLATION_REFERENCES` của chính `src/data/paliGlossary.ts` (không thêm từ điển thứ tư hoặc flashcard/TTS). Hai TSV EN/VI ghi `VERIFIED_TEXT_REFERENCE_NOT_AUDIO`, kèm Git blob và nguồn đọc độc lập. Phân biệt thuật ngữ ngắn với dạng đầy đủ `-visuddhi`; nghĩa từ điển chỉ là tham chiếu theo ngữ cảnh, không thay lời nói hoặc tự sửa ASR. Để đưa vào Flash prompt, dùng đúng `REFERENCE_DIR` đã pin, không bỏ UNCERTAIN khi âm thanh chưa đủ.
 
 ## 4. Chuẩn bị packet cho agent không đọc ZIP
 Chỉ trích đúng member theo SHA đã xác nhận và phạm vi task. Manifest riêng có `task_key`, `archive_sha256`, `scope` (mã P), `members` chứa `span`, `lang` MY/EN/VI, `path`, `sha256`. Không lấy file nguồn khác khi SHA chưa khớp. 

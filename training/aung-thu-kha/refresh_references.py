@@ -7,6 +7,24 @@ from pathlib import Path
 def key(s):return unicodedata.normalize("NFC",s.strip()).casefold()
 def git_sha(p):
  b=p.read_bytes();return hashlib.sha1(f"blob {len(b)}\0".encode()+b).hexdigest()
+def translation_references(text):
+ """Read the dedicated meaning-only list without adding UI/TTS flashcards."""
+ marker="export const PALI_TRANSLATION_REFERENCES = "
+ if text.count(marker)!=1:raise ValueError("translation-only canonical references missing or ambiguous")
+ raw=text.split(marker,1)[1].split(" as const;",1)[0]
+ rows=json.loads(raw)
+ if not isinstance(rows,list) or not rows:raise ValueError("empty translation-only references")
+ seen=set()
+ for r in rows:
+  if not isinstance(r,dict) or set(r)!={"pali","englishTerm","vietnameseTerm","source","note"}:
+   raise ValueError("invalid translation-only reference schema")
+  if not all(isinstance(v,str) and v.strip() and not any(c in v for c in "\t\r\n") for v in r.values()):
+   raise ValueError("invalid translation-only reference value")
+  if not r["source"].startswith("https://") or key(r["pali"]) in seen:
+   raise ValueError("invalid source or duplicate translation-only reference")
+  seen.add(key(r["pali"]))
+ return rows
+
 def produce(content,out):
  sources={k:content/p for k,p in {"burmese":"training/burmese_corrections.jsonl","pali_curated":"src/data/paliGlossary.ts","pali_extracted":"src/data/paliExtracted.json"}.items()}
  for p in sources.values():
@@ -35,6 +53,10 @@ def produce(content,out):
   pali=r.get("pali");en=r.get("englishTerm");vi=r.get("vietnameseTerm")
   if not all(isinstance(x,str) and x.strip() for x in (pali,en,vi)):continue
   if key(pali) not in terms:terms[key(pali)]=(pali,en,vi,"EXTRACTED_UNVERIFIED_REFERENCE",f"src/data/paliExtracted.json#{git_sha(sources['pali_extracted'])}")
+ for r in translation_references(text):
+  pali=r["pali"]
+  if key(pali) in terms:raise ValueError("duplicate translation-only Pāli reference with existing glossary")
+  terms[key(pali)]=(pali,r["englishTerm"],r["vietnameseTerm"],"VERIFIED_TEXT_REFERENCE_NOT_AUDIO",f"src/data/paliGlossary.ts#{git_sha(sources['pali_curated'])}; {r['source']}")
  if not burm or not terms:raise ValueError("no usable references")
  stats={}
  stats["burmese_common_errors.tsv"]=write("burmese_common_errors.tsv",["misheard","candidate","type","note","status","source"],burm)
