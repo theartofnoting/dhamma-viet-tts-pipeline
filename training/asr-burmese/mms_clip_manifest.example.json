@@ -1,0 +1,23 @@
+{
+  "approval": "PRIVATE_EXACT_CLIP_MACHINE_REVIEW_ONLY",
+  "clips": [
+    {
+      "job_id": "synthetic-clip",
+      "audio_path": "/private/example.wav",
+      "audio_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "raw_path": "/private/example.txt",
+      "raw_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "source_range_utf16": [
+        0,
+        10
+      ],
+      "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "approved_clip_sec": [
+        1427,
+        1439
+      ],
+      "decoded_pcm_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "retain_clip_text": false
+    }
+  ]
+}
