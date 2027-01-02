@@ -70,6 +70,23 @@ class QueueTest(unittest.TestCase):
             source="".join(cell["source"]) if isinstance(cell["source"],list) else cell["source"]
             compile(source,f"notebook-code-cell-{i}","exec")
 
+    def test_notebook_fresh_source_loader_ignores_old_module(self):
+        import ast, types
+        notebook=json.loads((ASR/"AON_ElevenLabs_Bulk_Queue.ipynb").read_text(encoding="utf-8"))
+        tree=ast.parse("".join(notebook["cells"][-1]["source"]))
+        node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="_fresh_source")
+        ns={"types":types,"sys":sys}
+        exec(compile(ast.Module(body=[node],type_ignores=[]),"fresh-loader","exec"),ns)
+        name="synthetic_fresh_source_test"
+        path=self.root/"fresh.py"
+        try:
+            path.write_text("value=1\n")
+            self.assertEqual(ns["_fresh_source"](name,path).value,1)
+            path.write_text("value=2\n")
+            self.assertEqual(ns["_fresh_source"](name,path).value,2)
+        finally:
+            sys.modules.pop(name,None)
+
     def test_entrypoint_dry_never_posts(self):
         self.write_queue(self.row)
         p=subprocess.run([sys.executable,str(ASR/"elevenlabs_bulk_queue.py"),str(self.queue),str(self.root),str(self.out)],capture_output=True,text=True)
