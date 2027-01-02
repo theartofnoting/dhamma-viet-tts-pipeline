@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
 REPO = Path(__file__).resolve().parents[2]
 SHA = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -23,6 +23,7 @@ APPROVAL = "PRIVATE_MACHINE_REVIEW_ONLY"
 SCOPE = "OWNER_APPROVED_ORDINARY_LECTURE"
 EXACT = "SCOPED_EXACT_CLIP_MACHINE_AGREEMENT"
 CONTEXT = "SCOPED_CONTEXTUAL_MACHINE_AGREEMENT_NOT_EXACT_CLIP"
+TARGET_ONLY = "SCOPED_EXACT_CLIP_TARGET_ONLY_MACHINE_AGREEMENT"
 HOLD = "HOLD"
 OWNER = "OWNER_RESOLUTION_KEEP"
 
@@ -360,6 +361,83 @@ def match(words, target, scribe):
     return {"target": form, "target_word_sec": bounds}
 
 
+def target_only_location(job, manifest_dir, clip, receipt_hashes):
+    """Explicit independent, hash-pinned target location; not a fallback chosen
+    from ASR matches. Location attests only a narrow lexical target, never meaning."""
+    ref = job.get("target_only_location")
+    if not isinstance(ref, dict) or not isinstance(ref.get("path"), str):
+        fail("MISSING_TARGET_ONLY_LOCATION_PIN")
+    loc, digest = read_json(external_path(manifest_dir / ref["path"]), pin(ref.get("sha256")))
+    _safe_scope_flags(loc)
+    if (loc.get("status") != "INDEPENDENT_TARGET_LOCATION_ONLY" or
+            loc.get("scope_status") != SCOPE or loc.get("holds") != []):
+        fail("UNAPPROVED_TARGET_ONLY_LOCATION")
+    if (loc.get("source_sha256") != job["source_sha256"] or
+            loc.get("clip_sha256") != job["clip_sha256"] or
+            loc.get("target_locator") != job["target_locator"] or
+            loc.get("receipt_sha256") != receipt_hashes):
+        fail("TARGET_ONLY_LOCATION_PIN_MISMATCH")
+    if (not isinstance(loc.get("independent_review_ref"), str) or
+            not loc["independent_review_ref"].strip() or
+            not isinstance(loc.get("reviewer"), str) or not loc["reviewer"].strip()):
+        fail("MISSING_INDEPENDENT_LOCATION_PROVENANCE")
+    bounds = interval(loc.get("target_word_window_sec"))
+    if not clip[0] <= bounds[0] < bounds[1] <= clip[1] or bounds[1] - bounds[0] > 4:
+        fail("TARGET_ONLY_LOCATION_NOT_NARROW")
+    target = job.get("target")
+    if not isinstance(target, dict) or set(target) != {"kind", "values"}:
+        fail("INVALID_TARGET_ONLY_SPEC")
+    if target != loc.get("target") or target.get("kind") not in ("term", "number"):
+        fail("TARGET_ONLY_VALUE_OR_KIND_NOT_PINNED")
+    values = target.get("values")
+    # No fuzzy alias or alternative choice without context. NFC and Unicode
+    # decimal normalization are the only permitted equivalence transformations.
+    if not isinstance(values, list) or len(values) != 1:
+        fail("TARGET_ONLY_REQUIRES_ONE_EXACT_VALUE")
+    form = normalize(values[0])
+    if not form or not any(c.isalnum() for c in form):
+        fail("INVALID_TARGET_ONLY_VALUE")
+    if target["kind"] == "number" and not form.isdecimal():
+        fail("TARGET_ONLY_NUMBER_REQUIRES_COMPLETE_DECIMAL")
+    if target["kind"] == "term" and any(c.isdecimal() for c in form):
+        fail("TARGET_ONLY_TERM_MUST_NOT_HIDE_NUMERIC_TARGET")
+    return form, bounds, digest
+
+
+def match_target_only(words, form, bounds, scribe):
+    normalized, mapped = normalized_word_map(words, scribe)
+    # Uniqueness inside the independently pinned clock, not a whole-clip
+    # lookup. Every lexical token must lie completely within the pin.
+    hits = []
+    at = normalized.find(form)
+    while at >= 0:
+        indices = [i for _, i in mapped[at:at + len(form)] if i is not None]
+        if indices:
+            first, last = min(indices), max(indices)
+            selected = [words[i] for i in sorted(set(indices))]
+            a, b = min(x[1] for x in selected), max(x[2] for x in selected)
+            # The phrase must start/end at full tokens, never a substring.
+            full = ((at == 0 or mapped[at-1][1] != first) and
+                    (at + len(form) == len(mapped) or mapped[at+len(form)][1] != last))
+            # Scribe emits syllable fragments: require an explicit separate
+            # spacing/punctuation token outside the match on both sides.
+            def delimiter(i):
+                return i < 0 or i >= len(words) or all(
+                    c.isspace() or unicodedata.category(c).startswith("P") for c in words[i][0])
+            boundary = full and (not scribe or (delimiter(first-1) and delimiter(last+1)))
+            if bounds[0] <= a < b <= bounds[1] and boundary:
+                if ambiguous_numeric_edge(normalized, at, form):
+                    fail("AMBIGUOUS_NUMERIC_BOUNDARY")
+                if any(x[1] == x[2] and any(c.isalnum() or unicodedata.category(c).startswith("M")
+                                            for c in x[0]) for x in selected):
+                    fail("ZERO_DURATION_LEXICAL_TOKEN")
+                hits.append({"target": form, "target_word_sec": [a, b]})
+        at = normalized.find(form, at + 1)
+    if len(hits) != 1:
+        fail("TARGET_ONLY_UNLOCATED_OR_AMBIGUOUS")
+    return hits[0]
+
+
 def result(job, manifest_dir):
     row = {"target_id": job["target_id"], "target_locator": job.get("target_locator"), "status": HOLD, "reason": "", "agreement": None,
            "audio_pass": False, "role_pass": False, "rights_pass": False,
@@ -395,10 +473,18 @@ def result(job, manifest_dir):
         target = job.get("target")
         if not isinstance(target, dict):
             fail("MISSING_TARGET")
+        target_only = "target_only_location" in job
+        if target_only:
+            if not exact:
+                fail("TARGET_ONLY_REQUIRES_EXACT_PHYSICAL_CLIP")
+            form, local, loc_sha = target_only_location(job, manifest_dir, clip, row["receipt_sha256"])
+            row["target_only_location_sha256"] = loc_sha
+            row["target_only_window_sec"] = list(local)
         readings = {}
         for label, words, is_scribe in (("scribe", sw, True), ("tiny", tw, False)):
             try:
-                readings[label] = dict(match(words, target, is_scribe), reason="EXACT_CONTEXT_MATCH")
+                readings[label] = (dict(match_target_only(words, form, local, is_scribe), reason="EXACT_PINNED_TARGET_ONLY_MATCH")
+                                   if target_only else dict(match(words, target, is_scribe), reason="EXACT_CONTEXT_MATCH"))
             except ReviewError as exc:
                 readings[label] = {"target": None, "reason": str(exc)}
         row["machine_readings"] = readings
@@ -411,8 +497,8 @@ def result(job, manifest_dir):
         # Same text elsewhere in a single clip is not agreement about this target.
         if min(a[1], b[1]) <= max(a[0], b[0]) or abs(sum(a)/2 - sum(b)/2) > 1:
             fail("MACHINE_TARGET_WORD_TIME_DISAGREEMENT")
-        row.update(status=EXACT if exact else CONTEXT,
-                   reason="EXACT_TARGET_AND_CONTEXT_MATCH", agreement=s)
+        row.update(status=TARGET_ONLY if target_only else EXACT if exact else CONTEXT,
+                   reason="EXACT_PINNED_TARGET_ONLY_NOT_SEMANTIC_CERTIFICATION" if target_only else "EXACT_TARGET_AND_CONTEXT_MATCH", agreement=s)
     except ReviewError as exc:
         row["reason"] = str(exc)
     except (OSError, TypeError, KeyError, ValueError, OverflowError):
@@ -442,6 +528,7 @@ def run(manifest_path, output_dir):
     if not isinstance(jobs, list) or not jobs:
         fail("EMPTY_TARGETS")
     ids, scopes, contexts = set(), set(), set()
+    clip_modes = {}
     for j in jobs:
         if not isinstance(j, dict):
             fail("INVALID_TARGET")
@@ -458,6 +545,11 @@ def run(manifest_path, output_dir):
         if scope in scopes:
             fail("DUPLICATE_TARGET_SCOPE")
         scopes.add(scope)
+        clip_key = sha(json_bytes([j.get("source_sha256"), j.get("absolute_source_sec"), j.get("clip_sha256")]))
+        is_target_only = "target_only_location" in j
+        if clip_key in clip_modes and (is_target_only or clip_modes[clip_key]):
+            fail("DUPLICATE_TARGET_ONLY_CLIP_SCOPE")
+        clip_modes[clip_key] = is_target_only
         target = j.get("target")
         if isinstance(target, dict) and isinstance(target.get("left"), str) and isinstance(target.get("right"), str):
             context = sha(json_bytes([j.get("source_sha256"), j.get("absolute_source_sec"), j.get("clip_sha256"),
@@ -486,7 +578,8 @@ def run(manifest_path, output_dir):
     fields = ["target_id", "target_locator", "status", "reason", "agreement", "source_sha256", "clip_sha256",
               "absolute_source_sec", "receipt_sha256", "machine_readings", "owner_resolution_ref",
               "audio_pass", "role_pass", "rights_pass",
-              "tts_pass", "publication_pass", "training_eligible", "job_sha256"]
+              "tts_pass", "publication_pass", "training_eligible", "job_sha256",
+              "target_only_location_sha256", "target_only_window_sec"]
     writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
     for row in rows:

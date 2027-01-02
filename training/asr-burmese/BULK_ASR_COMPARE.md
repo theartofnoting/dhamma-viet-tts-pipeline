@@ -93,3 +93,24 @@ clocks, nested privacy HOLD, unrelated RAW span, fused and separated Unicode
 numeric boundary ambiguity, resume, contextual overlap,
 and owner decisions.
 These tests validate the comparator, not model accuracy or actual recordings.
+
+## Optional exact-clip target-only verification (version 4)
+
+The original two-flank test remains the default. An explicitly configured target-only job needs a separate independently reviewed private location JSON, pinned by SHA-256, which names the same source and physical WAV, same stable locator, same two receipt hashes, one exact target value and a maximum four-second window. It is not a fallback inferred by searching the transcripts. Example shape (all values synthetic):
+
+```json
+{
+  "status": "INDEPENDENT_TARGET_LOCATION_ONLY",
+  "scope_status": "OWNER_APPROVED_ORDINARY_LECTURE", "holds": [],
+  "source_sha256": "<source hash>", "clip_sha256": "<physical WAV hash>",
+  "target_locator": "synthetic-location",
+  "receipt_sha256": {"tiny":"<Tiny hash>","scribe":"<Scribe hash>"},
+  "target_word_window_sec": [102,103.4],
+  "target": {"kind":"term","values":["syntheticword"]},
+  "reviewer":"independent-reviewer", "independent_review_ref":"private review reference"
+}
+```
+
+In the job, use the exact same `target` and no left/right anchors, and set `target_only_location: {"path":"location.json","sha256":"<location file hash>"}`. The independently prepared locator must be outside the repository. The tool verifies exact receipt/hash/time/scope binding, but cannot authenticate a reviewer's real identity; maintain independent review provenance outside the comparator. No automatically generated locator or fuzzy alias is allowed. Number mode accepts only one complete decimal value (Unicode decimal normalization); Burmese spelled numbers requiring semantic mapping stay on the context/human review path. Polarity mode stays on the original contextual path. Term mode confirms exact lexical occurrence, not meaning or polarity.
+
+The phrase must be unique in the pinned local window, encompass complete Tiny tokens, and have explicit surrounding spacing/punctuation tokens in syllable-fragment Scribe output. Both entire target clock intervals must lie within the pin and overlap; clock centres differ at most one second. Result: `SCOPED_EXACT_CLIP_TARGET_ONLY_MACHINE_AGREEMENT`, never the broader context agreement or semantic/whole-talk/role/rights/training/audio/TTS/publication approval. A duplicate physical clip alongside an explicit target-only job is conservatively blocked, including another spelling of an owner-resolved target. Existing owner/reviewer decisions stay unchanged and no ASR/provider is called.

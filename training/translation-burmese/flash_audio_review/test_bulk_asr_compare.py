@@ -328,5 +328,110 @@ class BulkCompareTests(unittest.TestCase):
         self.assertEqual(row["machine_readings"]["tiny"]["reason"], "AMBIGUOUS_NUMERIC_BOUNDARY")
 
 
+    def make_target_only(self, tiny="neutralword", scribe="neutralword", value="neutralword",
+                         kind="term", exact=True, window=None):
+        job, tr, sr = self.make(tiny=tiny, scribe=scribe, exact=exact, kind=kind)
+        # Scribe preserves explicit spacing; Tiny uses whole word tokens.
+        sr["words"] = [
+            {"text":"before", "original_sec":[101,101.5], "clip_relative_sec":[1,1.5]},
+            {"text":" ", "original_sec":[101.5,102], "clip_relative_sec":[1.5,2]},
+            {"text":scribe, "original_sec":[102,103], "clip_relative_sec":[2,3]},
+            {"text":" ", "original_sec":[103,103.2], "clip_relative_sec":[3,3.2]},
+            {"text":"after", "original_sec":[103.2,104], "clip_relative_sec":[3.2,4]}]
+        sr["text"] = "before " + scribe + " after"
+        job["receipts"]["scribe"] = self.receipt("scribe",sr)
+        job["target"] = {"kind":kind, "values":[value]}
+        loc = {"status":"INDEPENDENT_TARGET_LOCATION_ONLY",
+               "scope_status":"OWNER_APPROVED_ORDINARY_LECTURE", "holds":[],
+               "source_sha256":SOURCE,"clip_sha256":CLIP,
+               "target_locator":job["target_locator"], "target":copy.deepcopy(job["target"]),
+               "receipt_sha256":{k:v["sha256"] for k,v in job["receipts"].items()},
+               "target_word_window_sec":window or [101.9,103.1],
+               "reviewer":"synthetic-independent-reviewer","independent_review_ref":"synthetic-location-ref"}
+        job["target_only_location"] = self.receipt("location",loc)
+        return job,tr,sr,loc
+
+    def rebind_location(self, job, loc):
+        loc["receipt_sha256"] = {k:v["sha256"] for k,v in job["receipts"].items()}
+        job["target_only_location"] = self.receipt("location",loc)
+
+    def test_target_only_positive_distinct_label(self):
+        job,_,_,_ = self.make_target_only()
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["status"],"SCOPED_EXACT_CLIP_TARGET_ONLY_MACHINE_AGREEMENT")
+        self.assertEqual(row["agreement"],"neutralword")
+        self.assertEqual(row["machine_readings"]["tiny"]["target_word_sec"],[102,103])
+
+    def test_target_only_number_unicode_decimal(self):
+        job,_,_,_ = self.make_target_only(tiny="၃",scribe="3",value="3",kind="number")
+        self.assertEqual(self.run_cli([job])[0]["status"],"SCOPED_EXACT_CLIP_TARGET_ONLY_MACHINE_AGREEMENT")
+
+    def test_target_only_no_unpinned_fallback(self):
+        job,_,_,_ = self.make_target_only()
+        job.pop("target_only_location")
+        self.assertEqual(self.run_cli([job])[0]["status"],"HOLD")
+
+    def test_target_only_wrong_location_sha(self):
+        job,_,_,loc = self.make_target_only()
+        self.receipt("location",dict(loc,target_word_window_sec=[101,104]))
+        self.assertEqual(self.run_cli([job])[0]["reason"],"RECEIPT_SHA_MISMATCH")
+
+    def test_target_only_wrong_location_source(self):
+        job,_,_,loc = self.make_target_only()
+        loc["source_sha256"]=PCM
+        self.rebind_location(job,loc)
+        self.assertEqual(self.run_cli([job])[0]["reason"],"TARGET_ONLY_LOCATION_PIN_MISMATCH")
+
+    def test_target_only_contextual_not_exact(self):
+        job,_,_,_ = self.make_target_only(exact=False)
+        self.assertEqual(self.run_cli([job])[0]["reason"],"TARGET_ONLY_REQUIRES_EXACT_PHYSICAL_CLIP")
+
+    def test_target_only_broad_or_wrong_time(self):
+        job,_,_,_ = self.make_target_only(window=[100,108])
+        self.assertEqual(self.run_cli([job])[0]["reason"],"TARGET_ONLY_LOCATION_NOT_NARROW")
+        job,_,_,_ = self.make_target_only(window=[104,105])
+        self.assertEqual(self.run_cli([job])[0]["status"],"HOLD")
+
+    def test_target_only_substring_not_accepted(self):
+        job,_,_,_ = self.make_target_only(tiny="notneutralword",scribe="notneutralword")
+        self.assertEqual(self.run_cli([job])[0]["status"],"HOLD")
+        job,_,_,_ = self.make_target_only(tiny="83",scribe="83",value="3",kind="number")
+        self.assertEqual(self.run_cli([job])[0]["status"],"HOLD")
+
+    def test_target_only_polarity_and_numeric_words_not_auto(self):
+        job,_,_,_ = self.make_target_only(kind="polarity")
+        self.assertEqual(self.run_cli([job])[0]["reason"],"TARGET_ONLY_VALUE_OR_KIND_NOT_PINNED")
+        job,_,_,_ = self.make_target_only(tiny="ခြောက်",scribe="ခြောက်",value="ခြောက်",kind="number")
+        self.assertEqual(self.run_cli([job])[0]["reason"],"TARGET_ONLY_NUMBER_REQUIRES_COMPLETE_DECIMAL")
+
+    def test_target_only_disjoint_clocks(self):
+        job,tr,sr,loc = self.make_target_only(window=[101,104])
+        tr["words"]=[{"text":"neutralword","start":101,"end":101.5}]
+        job["receipts"]["tiny"]=self.receipt("tiny",tr)
+        self.rebind_location(job,loc)
+        self.assertEqual(self.run_cli([job])[0]["reason"],"MACHINE_TARGET_WORD_TIME_DISAGREEMENT")
+
+    def test_target_only_duplicate_owner_clip(self):
+        job,_,_,_ = self.make_target_only()
+        old=copy.deepcopy(job)
+        old["target_id"]="old"
+        old["target_locator"]="another spelling"
+        old["owner_resolution"]="synthetic-owner"
+        old.pop("target_only_location")
+        self.assertIn("DUPLICATE_TARGET_ONLY_CLIP_SCOPE",self.run_cli([old,job],expect_code=2))
+
+    def test_target_only_nested_hold_and_location_hold(self):
+        job,tr,sr,loc = self.make_target_only()
+        loc["privacy_hold"]=True
+        self.rebind_location(job,loc)
+        self.assertEqual(self.run_cli([job])[0]["reason"],"RECEIPT_HOLD_OR_UNSUPPORTED_PASS")
+        loc.pop("privacy_hold")
+        tr["privacy_hold"]=True
+        job["receipts"]["tiny"]=self.receipt("tiny",tr)
+        self.rebind_location(job,loc)
+        self.assertEqual(self.run_cli([job])[0]["reason"],"RECEIPT_HOLD_OR_UNSUPPORTED_PASS")
+
+
+
 if __name__ == "__main__":
     unittest.main()
