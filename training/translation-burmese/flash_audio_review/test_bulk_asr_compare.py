@@ -432,6 +432,16 @@ class BulkCompareTests(unittest.TestCase):
         self.assertEqual(self.run_cli([job])[0]["reason"],"RECEIPT_HOLD_OR_UNSUPPORTED_PASS")
 
 
+    def test_target_only_duplicate_decimal_interval_representation(self):
+        job,_,_,_ = self.make_target_only()
+        old=copy.deepcopy(job)
+        old["target_id"]="owner-old"
+        old["target_locator"]="alternate locator"
+        old["owner_resolution"]="synthetic-owner"
+        old.pop("target_only_location")
+        job["absolute_source_sec"]=[100.0,108.0]
+        self.assertIn("DUPLICATE_TARGET_ONLY_CLIP_SCOPE",self.run_cli([old,job],expect_code=2))
+
 
 if __name__ == "__main__":
     unittest.main()

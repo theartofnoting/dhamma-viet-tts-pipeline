@@ -545,14 +545,20 @@ def run(manifest_path, output_dir):
         if scope in scopes:
             fail("DUPLICATE_TARGET_SCOPE")
         scopes.add(scope)
-        clip_key = sha(json_bytes([j.get("source_sha256"), j.get("absolute_source_sec"), j.get("clip_sha256")]))
+        raw_interval = j.get("absolute_source_sec")
+        # Equality in interval() treats 100 and 100.0 (and -0.0) identically.
+        # Canonicalize valid numeric bounds for every dedup key as well.
+        canonical_interval = ([float(x) if x != 0 else 0.0 for x in raw_interval]
+                              if isinstance(raw_interval, list) and len(raw_interval) == 2
+                              and all(number(x) for x in raw_interval) else raw_interval)
+        clip_key = sha(json_bytes([j.get("source_sha256"), canonical_interval, j.get("clip_sha256")]))
         is_target_only = "target_only_location" in j
         if clip_key in clip_modes and (is_target_only or clip_modes[clip_key]):
             fail("DUPLICATE_TARGET_ONLY_CLIP_SCOPE")
         clip_modes[clip_key] = is_target_only
         target = j.get("target")
         if isinstance(target, dict) and isinstance(target.get("left"), str) and isinstance(target.get("right"), str):
-            context = sha(json_bytes([j.get("source_sha256"), j.get("absolute_source_sec"), j.get("clip_sha256"),
+            context = sha(json_bytes([j.get("source_sha256"), canonical_interval, j.get("clip_sha256"),
                                       target.get("kind"), normalize(target["left"]), normalize(target["right"])]))
             if context in contexts:
                 fail("DUPLICATE_TARGET_CONTEXT")
