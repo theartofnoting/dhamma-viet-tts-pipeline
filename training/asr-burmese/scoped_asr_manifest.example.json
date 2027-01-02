@@ -1,0 +1,28 @@
+{
+  "approval": "PRIVATE_MACHINE_REVIEW_ONLY",
+  "whisper_model": "small",
+  "whisper_device": "cpu",
+  "talks": [
+    {
+      "job_id": "synthetic-example",
+      "mode": "scoped",
+      "audio_path": "/private/input/example.wav",
+      "audio_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "raw_path": "/private/input/example.txt",
+      "raw_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "ranges": [
+        {
+          "source_range_utf16": [
+            0,
+            12
+          ],
+          "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "search_window_sec": [
+            0,
+            10
+          ]
+        }
+      ]
+    }
+  ]
+}
