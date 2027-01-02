@@ -62,6 +62,14 @@ class QueueTest(unittest.TestCase):
     def exec(self,adapter,**kw):
         return self.runq(execute=True,adapter=adapter,max_jobs=1,max_seconds=8,
                          credit_per_second=1,reserve_credits=0,**kw)
+    def test_actual_notebook_all_code_cells_compile(self):
+        notebook=json.loads((ASR/"AON_ElevenLabs_Bulk_Queue.ipynb").read_text(encoding="utf-8"))
+        cells=[c for c in notebook["cells"] if c["cell_type"]=="code"]
+        self.assertGreaterEqual(len(cells),3)
+        for i,cell in enumerate(cells):
+            source="".join(cell["source"]) if isinstance(cell["source"],list) else cell["source"]
+            compile(source,f"notebook-code-cell-{i}","exec")
+
     def test_entrypoint_dry_never_posts(self):
         self.write_queue(self.row)
         p=subprocess.run([sys.executable,str(ASR/"elevenlabs_bulk_queue.py"),str(self.queue),str(self.root),str(self.out)],capture_output=True,text=True)
