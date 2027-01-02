@@ -122,4 +122,62 @@ class QueueTest(unittest.TestCase):
         r=self.runq(context_csv=ctx,deepseek_adapter=Deep(),deepseek_execute=True,max_deepseek_jobs=1)
         self.assertEqual(r["targets"][0]["deepseek_status"],"SKIP_TEXT_EXISTING_OR_NOT_EXPLICITLY_READY")
 
+    def test_live_lock_prevents_disjoint_cap_race(self):
+        self.write_queue(self.row);self.out.mkdir();a=self.adapter()
+        (self.out/"bulk_queue_live.lock").write_text("prior active writer")
+        with self.assertRaisesRegex(q.Hold,"ANOTHER_OR_STALE_LIVE_RUN_NO_POST"):
+            self.exec(a)
+        self.assertEqual(a.calls,0)
+        self.assertEqual((self.out/"bulk_queue_live.lock").read_text(),"prior active writer")
+
+    def test_concurrent_fake_adapter_cannot_overspend(self):
+        import threading
+        self.write_queue(self.row);a=self.adapter();b=self.adapter()
+        arrived=threading.Event();release=threading.Event();error=[]
+        original=a.quota_snapshot
+        def blocking_quota():
+            arrived.set()
+            if not release.wait(5):raise RuntimeError("test synchronization")
+            return original()
+        a.quota_snapshot=blocking_quota
+        def first():
+            try:self.exec(a)
+            except Exception as e:error.append(e)
+        t=threading.Thread(target=first);t.start()
+        try:
+            self.assertTrue(arrived.wait(5))
+            # Disjoint clip and queue share the same output lifetime cap.
+            other=self.root/"second.csv"
+            with other.open("w",newline="") as f:
+                w=csv.DictWriter(f,fieldnames=list(self.row));w.writeheader();w.writerow(dict(self.row,target_id="second",clip_sha256="e"*64))
+            with self.assertRaisesRegex(q.Hold,"ANOTHER_OR_STALE_LIVE_RUN_NO_POST"):
+                q.run_queue(other,self.root,self.out,execute=True,adapter=b,max_jobs=1,max_seconds=8,credit_per_second=1,reserve_credits=0)
+        finally:
+            release.set();t.join(5)
+        self.assertFalse(error);self.assertEqual(a.calls,1);self.assertEqual(b.calls,0)
+
+    def test_changed_text_context_cannot_retry_ambiguous_attempt(self):
+        self.write_queue(self.row);a=self.adapter();self.exec(a)
+        rec=self.out/"AON_ELEVEN_synthetic.json"
+        receipt_sha=q.digest(rec.read_bytes())
+        self.write_queue(dict(self.row,scribe_receipt_id="existing",processing_state="PROCESSED",
+                              scribe_receipt_path="out/AON_ELEVEN_synthetic.json",scribe_receipt_sha256=receipt_sha))
+        ctx=self.root/"ctx.csv"
+        def put_context(before):
+            excerpt={"raw_excerpt":"raw","tiny_excerpt":"tiny","scribe_excerpt":"scribe","before_context":before,"after_context":"after"}
+            row={"target_id":"synthetic-1","processing_state":"READY_APPROVED_MISSING_DEEPSEEK",
+                 "scope_status":q.OWNER,"owner_approved":"true","holds":"[]","uncertainty_kind":"LEXICAL",
+                 "context_sha256":q.digest(q.canonical(excerpt)),"scribe_receipt_sha256":receipt_sha,**excerpt}
+            with ctx.open("w",newline="") as f:
+                writer=csv.DictWriter(f,fieldnames=list(row));writer.writeheader();writer.writerow(row)
+        class Deep:
+            hard_token_cap=100;hard_cost_cap_usd=.01;calls=0
+            def review_once(self,*args):
+                self.calls+=1;raise RuntimeError("ambiguous text result")
+        d=Deep();put_context("first")
+        self.assertEqual(self.runq(context_csv=ctx,deepseek_adapter=d,deepseek_execute=True,max_deepseek_jobs=2)["targets"][0]["deepseek_status"],"TEXT_HOLD_NO_RETRY")
+        put_context("changed")
+        self.assertEqual(self.runq(context_csv=ctx,deepseek_adapter=d,deepseek_execute=True,max_deepseek_jobs=2)["targets"][0]["deepseek_status"],"PRIOR_TEXT_ATTEMPT_NO_RETRY")
+        self.assertEqual(d.calls,1)
+
 if __name__=="__main__":unittest.main()

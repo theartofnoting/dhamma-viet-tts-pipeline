@@ -212,7 +212,7 @@ def receipt_for_clip(out, r,a,b):
         raise Hold("MISSING_OR_AMBIGUOUS_PROVIDER_RECEIPT")
     return hits[0]
 
-def run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=False,
+def _run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=False,
               max_jobs=0, max_seconds=0, credit_per_second=0, reserve_credits=0,
               context_csv=None, deepseek_adapter=None, deepseek_execute=False,
               max_deepseek_jobs=0):
@@ -337,7 +337,7 @@ def run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fals
         c=contexts.get(item["target_id"]);r=byid[item["target_id"]]
         if not c or not deepseek_execute:continue
         try:
-            if (c.get("deepseek_receipt_id","").strip() or c.get("deepseek_receipt_sha256","").strip()
+            if (c.get("deepseek_receipt_id","").strip() or c.get("deepseek_receipt_path","").strip() or c.get("deepseek_receipt_sha256","").strip()
                     or c.get("processing_state","").strip().upper()!="READY_APPROVED_MISSING_DEEPSEEK"):
                 item["deepseek_status"]="SKIP_TEXT_EXISTING_OR_NOT_EXPLICITLY_READY"
                 continue
@@ -355,11 +355,20 @@ def run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fals
             if ph!=sha_field(c.get("context_sha256")) or c.get("scribe_receipt_sha256")!=item["scribe_receipt_sha256"]:
                 raise Hold("TEXT_CONTEXT_OR_RECEIPT_PIN_MISMATCH")
             tk=digest(canonical({"kind":"text","source_sha256":r["source_sha256"],
-                                 "clip_sha256":r["clip_sha256"],"context_sha256":ph}))
+                                 "clip_sha256":r["clip_sha256"]}))
+            # One paid text review per physical target clip; editing context or
+            # target ID may not replenish a failed/ambiguous attempt.
+            for old in state.glob("*.reserved.json"):
+                old_r=load_json(old)
+                if old_r.get("kind")=="text" and (old_r.get("clip_sha256") is None or
+                        (old_r.get("source_sha256"),old_r.get("clip_sha256")) == (r["source_sha256"],r["clip_sha256"])):
+                    raise Hold("PRIOR_TEXT_ATTEMPT_NO_RETRY")
             rp=state/(tk+".reserved.json")
             if rp.exists(): raise Hold("PRIOR_TEXT_ATTEMPT_NO_RETRY")
             if text_jobs+1>max_deepseek_jobs: raise Hold("TEXT_APPROVED_CAP_EXHAUSTED")
-            atomic_new(rp,canonical({"kind":"text","context_sha256":ph,"state":"RESERVED_BEFORE_POST_NO_AUTORETRY"}))
+            atomic_new(rp,canonical({"kind":"text","context_sha256":ph,"source_sha256":r["source_sha256"],
+                                   "clip_sha256":r["clip_sha256"],"target_id":r["target_id"],
+                                   "state":"RESERVED_BEFORE_POST_NO_AUTORETRY"}))
             text_jobs+=1
             # Adapter must have its own hard token/cost cap; only bounded excerpts,
             # no source id, Drive id, path, audio or account data sent.
@@ -386,6 +395,33 @@ def run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fals
                          for k,v in r.items()})
     cmp.checkpoint(base.with_suffix(".csv"),buf.getvalue().encode())
     return summary
+
+def run_queue(queue_csv, private_root, output_dir, **kwargs):
+    """Serialize all live dispatch/cap accounting in the existing output ledger.
+    A crashed run leaves a stale lock; an operator must audit before clearing.
+    Dry/collect never obtains a provider writer lock.
+    """
+    if not (kwargs.get("execute") or kwargs.get("deepseek_execute")):
+        return _run_queue(queue_csv,private_root,output_dir,**kwargs)
+    root=safe_private(private_root); out=safe_private(output_dir)
+    if root!=out and root not in out.parents:
+        raise Hold("OUTPUT_NOT_IN_PRIVATE_ROOT")
+    out.mkdir(parents=True,exist_ok=True,mode=0o700)
+    lock=out/"bulk_queue_live.lock"
+    payload=canonical({"state":"EXCLUSIVE_LIVE_RUN","queue_sha256":digest(safe_private(queue_csv).read_bytes()),
+                       "process_id":os.getpid(),"manual_audit_if_stale":True})
+    try:
+        atomic_new(lock,payload)
+    except FileExistsError:
+        raise Hold("ANOTHER_OR_STALE_LIVE_RUN_NO_POST")
+    result=_run_queue(queue_csv,private_root,output_dir,**kwargs)
+    # Only a clean return is released; every ambiguous attempt already has an
+    # immutable reservation. Any unexpected exception leaves an audit lock.
+    if lock.read_bytes()!=payload:
+        raise Hold("LIVE_LOCK_CHANGED_NO_RELEASE")
+    lock.unlink()
+    return result
+
 
 def load_adapter(path, expected_sha):
     # Only operator-pinned private adapter; never read or print source/credentials.
