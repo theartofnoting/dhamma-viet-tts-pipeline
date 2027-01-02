@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "purpose": "Two owner-approved public 8-second audio fixtures; labels remain private, not training gold.",
+  "clips": [
+    {
+      "talk_code": "1.104",
+      "clip_file": "1.104_2841_2849.wav",
+      "absolute_source_sec": [
+        2841,
+        2849
+      ],
+      "clip_sha256": "91f883d5d9df578dd23e68fe3ebad14833aeb56c4648c077580959ec0dc27584",
+      "clip_bytes": 256078,
+      "format": {
+        "encoding": "pcm_s16le",
+        "channels": 1,
+        "sample_rate_hz": 16000,
+        "frames": 128000
+      },
+      "status": "MACHINE_EVIDENCE_ONLY_NOT_GOLD",
+      "training_eligible": false,
+      "evaluation_split": "REVIEW_QUARANTINE"
+    },
+    {
+      "talk_code": "1.156",
+      "clip_file": "1.156_3521_3529.wav",
+      "absolute_source_sec": [
+        3521,
+        3529
+      ],
+      "clip_sha256": "5b0fbbabde00407a69356be3d44c5a89b66f4f9b9519c43bea8229a1f9a56cd4",
+      "clip_bytes": 256078,
+      "format": {
+        "encoding": "pcm_s16le",
+        "channels": 1,
+        "sample_rate_hz": 16000,
+        "frames": 128000
+      },
+      "status": "MACHINE_EVIDENCE_ONLY_NOT_GOLD",
+      "training_eligible": false,
+      "evaluation_split": "REVIEW_QUARANTINE"
+    }
+  ]
+}
