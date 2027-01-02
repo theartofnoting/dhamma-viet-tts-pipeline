@@ -1,0 +1,35 @@
+{
+  "approval": "PRIVATE_MACHINE_REVIEW_ONLY",
+  "targets": [
+    {
+      "target_id": "synthetic_example",
+      "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "clip_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "absolute_source_sec": [
+        100,
+        108
+      ],
+      "scope_status": "OWNER_APPROVED_ORDINARY_LECTURE",
+      "holds": [],
+      "target": {
+        "kind": "number",
+        "left": "example left",
+        "values": [
+          "84",
+          "74"
+        ],
+        "right": "example right"
+      },
+      "receipts": {
+        "tiny": {
+          "path": "synthetic_tiny.json",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "scribe": {
+          "path": "synthetic_scribe.json",
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    }
+  ]
+}

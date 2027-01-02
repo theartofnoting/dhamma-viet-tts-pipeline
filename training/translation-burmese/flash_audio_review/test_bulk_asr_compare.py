@@ -1,0 +1,235 @@
+"""Public synthetic fixtures; exercise the actual bulk compare CLI, no ASR/API."""
+import copy
+import csv
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "asr-burmese" / "compare_asr_receipts.py"
+SOURCE = hashlib.sha256(b"synthetic source").hexdigest()
+CLIP = hashlib.sha256(b"synthetic clip").hexdigest()
+PCM = hashlib.sha256(b"synthetic pcm").hexdigest()
+REV = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+EXACT = "SCOPED_EXACT_CLIP_MACHINE_AGREEMENT"
+CONTEXT = "SCOPED_CONTEXTUAL_MACHINE_AGREEMENT_NOT_EXACT_CLIP"
+
+
+class BulkCompareTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.out = self.base / "out"
+        self.m = self.base / "manifest.json"
+
+    def receipt(self, name, doc):
+        path = self.base / (name + ".json")
+        raw = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        path.write_bytes(raw)
+        return {"path": path.name, "sha256": hashlib.sha256(raw).hexdigest()}
+
+    def make(self, tiny="84,000", scribe="84,000", values=None, *, exact=True,
+             kind="number", cue=None, left="before", right="after"):
+        tiny_words = [{"text": left, "start": 101, "end": 102},
+                      {"text": tiny, "start": 102, "end": 103},
+                      {"text": right, "start": 103, "end": 104}]
+        tr = {"model_revision": REV, "source_sha256": SOURCE,
+              "status": "MACHINE_CANDIDATE_ONLY_NO_AUDIO_PASS",
+              "clip_original_sec": [100, 108] if exact else [90, 120],
+              "words": tiny_words, "pcm_sha256": PCM}
+        if exact:
+            tr["clip_sha256"] = CLIP
+        sr = {"request_status": 200, "provider_language": "mya",
+              "gate": "MACHINE_EVIDENCE_ONLY_NO_AUDIO_PASS",
+              "receipt": {"model_id": "scribe_v3", "language": "mya",
+                          "source_sha256": SOURCE, "clip_sha256": CLIP,
+                          "start_s": 100, "end_s": 108, "clip_duration_s": 8,
+                          "gate": "MACHINE_EVIDENCE_ONLY_NO_AUDIO_PASS"},
+              "text": left + scribe + right,
+              "words": [{"text": t, "original_sec": [101 + i, 102 + i],
+                         "clip_relative_sec": [1 + i, 2 + i]} for i, t in
+                        enumerate([left, scribe, right])], "out_of_range_words_rejected": 0}
+        target = {"kind": kind, "left": left, "right": right, "values": values or [tiny]}
+        if cue is not None:
+            target["explicit_cue"] = cue
+        job = {"target_id": "synthetic-1", "source_sha256": SOURCE, "clip_sha256": CLIP,
+               "absolute_source_sec": [100, 108], "scope_status": "OWNER_APPROVED_ORDINARY_LECTURE",
+               "holds": [], "target": target,
+               "receipts": {"tiny": self.receipt("tiny", tr), "scribe": self.receipt("scribe", sr)}}
+        return job, tr, sr
+
+    def run_cli(self, jobs, expect_code=0):
+        self.m.write_text(json.dumps({"approval": "PRIVATE_MACHINE_REVIEW_ONLY", "targets": jobs},
+                                     ensure_ascii=False), encoding="utf-8")
+        p = subprocess.run([sys.executable, str(SCRIPT), str(self.m), str(self.out)],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, expect_code, p.stderr)
+        if expect_code:
+            return p.stderr
+        counts = json.loads(p.stdout)
+        # One run normally produces one summary; after resume use current manifest pin.
+        manifest_sha = hashlib.sha256(self.m.read_bytes()).hexdigest()
+        for path in self.out.glob("summary-*.json"):
+            report = json.loads(path.read_text())
+            if report["manifest_sha256"] == manifest_sha and report["counts"] == counts:
+                self.assertEqual(report["counts"], counts)
+                with path.with_suffix(".csv").open(encoding="utf-8") as f:
+                    self.assertEqual(len(list(csv.DictReader(f))), len(jobs))
+                for item in report["targets"]:
+                    for flag in ("audio_pass", "role_pass", "rights_pass", "tts_pass",
+                                 "publication_pass", "training_eligible"):
+                        self.assertIs(item[flag], False)
+                return report["targets"]
+        self.fail("No compiled report with matching manifest pin")
+
+    def test_exact_same_clip_and_resume(self):
+        job, _, _ = self.make()
+        self.assertEqual(self.run_cli([job])[0]["status"], EXACT)
+        snapshot = {x.name: x.read_bytes() for x in self.out.iterdir()}
+        self.assertEqual(self.run_cli([job])[0]["status"], EXACT)
+        self.assertEqual(snapshot, {x.name: x.read_bytes() for x in self.out.iterdir()})
+
+    def test_contextual_overlap_distinct_status(self):
+        job, _, _ = self.make(exact=False)
+        self.assertEqual(self.run_cli([job])[0]["status"], CONTEXT)
+
+    def test_74k_vs_84k(self):
+        job, _, _ = self.make(tiny="84,000", scribe="74,000", values=["84,000", "74,000"])
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["status"], "HOLD")
+        self.assertEqual(row["reason"], "MACHINE_TARGET_DISAGREEMENT")
+
+    def test_3_vs_83_no_substring(self):
+        job, _, _ = self.make(tiny="3", scribe="83", values=["3"])
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_mana_vs_homophone(self):
+        job, _, _ = self.make(tiny="မာန်", scribe="မှန်", values=["မာန်", "မှန်"], kind="term")
+        self.assertEqual(self.run_cli([job])[0]["reason"], "MACHINE_TARGET_DISAGREEMENT")
+
+    def test_explicit_negation_missing(self):
+        job, _, _ = self.make(tiny="notaccept", scribe="accept", values=["notaccept"],
+                              kind="polarity", cue="not")
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_no_absence_based_polarity(self):
+        job, _, _ = self.make(tiny="accept", scribe="accept", values=["accept"],
+                              kind="polarity")
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_same_interval_different_claimed_clip_hash(self):
+        job, tr, _ = self.make()
+        tr["clip_sha256"] = PCM
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        self.assertEqual(self.run_cli([job])[0]["reason"], "TINY_CLIP_SHA_OR_INTERVAL_MISMATCH")
+
+    def test_source_mismatch(self):
+        job, _, sr = self.make()
+        sr["receipt"]["source_sha256"] = PCM
+        job["receipts"]["scribe"] = self.receipt("scribe", sr)
+        self.assertEqual(self.run_cli([job])[0]["reason"], "SOURCE_SHA_MISMATCH")
+
+    def test_invalid_word_clock(self):
+        job, _, sr = self.make()
+        sr["words"][1]["original_sec"] = [202, 203]
+        job["receipts"]["scribe"] = self.receipt("scribe", sr)
+        self.assertEqual(self.run_cli([job])[0]["reason"], "DOUBLE_SHIFT_OR_CLOCK_MISMATCH")
+
+    def test_context_word_outside_approved_clip(self):
+        job, tr, _ = self.make(exact=False)
+        tr["words"][0]["start"], tr["words"][0]["end"] = 99, 100
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_duplicate_targets_invalid(self):
+        job, _, _ = self.make()
+        self.assertIn("DUPLICATE", self.run_cli([job, copy.deepcopy(job)], expect_code=2))
+        second = copy.deepcopy(job)
+        second["target_id"] = "synthetic-2"
+        self.assertIn("DUPLICATE_TARGET_SCOPE", self.run_cli([job, second], expect_code=2))
+
+    def test_missing_receipt_then_resume(self):
+        job, _, _ = self.make()
+        raw = (self.base / "tiny.json").read_bytes()
+        (self.base / "tiny.json").unlink()
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+        (self.base / "tiny.json").write_bytes(raw)
+        self.assertEqual(self.run_cli([job])[0]["status"], EXACT)
+        self.assertEqual(len(list(self.out.glob("summary-*.json"))), 2)
+
+    def test_receipt_hash_tampering_holds(self):
+        job, _, _ = self.make()
+        with (self.base / "tiny.json").open("ab") as f:
+            f.write(b" ")
+        self.assertEqual(self.run_cli([job])[0]["reason"], "RECEIPT_SHA_MISMATCH")
+
+    def test_role_hold_no_read(self):
+        job, _, _ = self.make()
+        job["holds"] = ["ROLE"]
+        (self.base / "tiny.json").unlink()
+        self.assertEqual(self.run_cli([job])[0]["reason"], "UNAPPROVED_SCOPE_OR_HOLD")
+
+    def test_owner_resolution_never_asr_again(self):
+        job, _, _ = self.make()
+        job["owner_resolution"] = "synthetic-decision"
+        job.pop("receipts")
+        self.assertEqual(self.run_cli([job])[0]["status"], "OWNER_RESOLUTION_KEEP")
+
+    def test_fused_number_not_equal(self):
+        job, _, _ = self.make(tiny="50၊100", scribe="50100", values=["50၊100", "50100"])
+        self.assertEqual(self.run_cli([job])[0]["reason"], "MACHINE_TARGET_DISAGREEMENT")
+
+    def test_duplicate_phrase_and_zero_clock(self):
+        job, tr, _ = self.make()
+        tr["words"] += [{"text": "before84,000after", "start": 104, "end": 105}]
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_zero_duration_numeric_token(self):
+        job, _, sr = self.make()
+        sr["words"][1]["original_sec"] = [102, 102]
+        sr["words"][1]["clip_relative_sec"] = [2, 2]
+        job["receipts"]["scribe"] = self.receipt("scribe", sr)
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_no_duplicate_stomp(self):
+        job, _, _ = self.make()
+        self.run_cli([job])
+        target = next(x for x in self.out.glob("synthetic-*.json"))
+        target.write_text("tampered")
+        self.assertIn("CHECKPOINT_MISMATCH", self.run_cli([job], expect_code=2))
+
+    def test_decimal_script_normalization(self):
+        job, _, _ = self.make(tiny="84000", scribe="၈၄၀၀၀", values=["84000"])
+        self.assertEqual(self.run_cli([job])[0]["status"], EXACT)
+
+    def test_missing_context_holds(self):
+        job, _, _ = self.make()
+        job["target"]["left"] = ""
+        self.assertEqual(self.run_cli([job])[0]["status"], "HOLD")
+
+    def test_same_file_not_independent(self):
+        job, _, _ = self.make()
+        job["receipts"]["tiny"] = job["receipts"]["scribe"]
+        self.assertEqual(self.run_cli([job])[0]["reason"], "NON_INDEPENDENT_RECEIPTS")
+
+    def test_pr23_native_shape_contextual(self):
+        job, tr, _ = self.make(exact=False)
+        tr["model"] = {"engine": "tinyasr", "revision": REV, "language": "my"}
+        tr.pop("model_revision")
+        tr["audio_sha256"] = tr.pop("source_sha256")
+        tr["source_sha256"] = PCM  # RAW range pin is distinct from original audio
+        tr["search_window_sec"] = tr.pop("clip_original_sec")
+        tr["chunks"] = [{"search_sec": tr["search_window_sec"],
+                         "decoded_pcm_sha256": tr.pop("pcm_sha256")}]
+        tr["status"] = "MACHINE_LOCATOR_OWNER_REVIEW"
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        self.assertEqual(self.run_cli([job])[0]["status"], CONTEXT)
+
+
+if __name__ == "__main__":
+    unittest.main()
