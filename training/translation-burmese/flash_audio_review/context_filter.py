@@ -13,24 +13,56 @@ SOURCE_RULES=(
  ("EXPLICIT_SPELLED_SOURCE",re.compile(r"(?is)\[\s*(?:spelled|written(?: form)?|raw(?: form)?|Burmese(?: spelling)?|phonetic(?: form)?|chữ Miến|viết(?: là)?)\b[^\]\r\n]*\]")),
  ("QUOTED_SOURCE_WITH_NOTE",re.compile(r"""(?is)[“"‘']([^”"’'\r\n]{1,300})[”"’'][ \t]*(?:\[UNCERTAIN\b|\(UNCERTAIN\b)""")),
 )
-DRAFT=re.compile(r"(?ms)^\[?(?P<id>P\d{3}) (?P<lang>EN|VI)\]?[ \t]*\r?\n(?P<body>.*?)(?=^\[?(?P=id) END\]?[ \t]*\r?$)")
-LEGACY=re.compile(r"(?m)^\\\[(P\d{3})\\\][ \t]*\r?$")
+# Accept only the supported original ID vocabulary; do not relabel a C or CNEW as P.
+SPAN_ID = r"(?:P|C(?:NEW|TAIL)?)[0-9]{3}"
+MARKER = re.compile(rf"(?m)^(?P<bracket>\[)?(?P<id>{SPAN_ID}) (?P<kind>EN|VI|END)(?(bracket)\])[ \t]*\r?$")
+LEGACY = re.compile(rf"(?m)^\\\[({SPAN_ID})\\\][ \t]*\r?$")
+# Malformed or unsupported span-like headings must not disappear from the scope.
+MARKER_LIKE = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]*|\*{1,2}[ \t]*)?(?:\\?\[)?(?:P|C[A-Z]*)\d+(?=\s|\\?\]|\*|$)")
 REVIEW="REVIEW_SOURCE_QUOTE_OR_LEFTOVER"
 
+def valid_span_id(sid):
+    return isinstance(sid, str) and re.fullmatch(SPAN_ID, sid) is not None
+
 def parse_draft(data, lang):
+    if lang not in ("EN", "VI"):
+        raise ValueError("invalid draft language")
     text=data.decode("utf-8-sig")
-    matches=list(DRAFT.finditer(text))
-    if matches:
-        heads=re.findall(r"(?m)^\[?(P\d{3}) (EN|VI)\]?[ \t]*\r?$",text)
-        ends=re.findall(r"(?m)^\[?(P\d{3}) END\]?[ \t]*\r?$",text)
-        if len(matches)!=len(heads) or [m["id"] for m in matches]!=ends or any(m["lang"]!=lang for m in matches):
-            raise ValueError("invalid draft markers")
-        spans=[(m["id"],m["body"]) for m in matches]
+    markers=list(MARKER.finditer(text))
+    legacy=list(LEGACY.finditer(text))
+    known={m.start() for m in markers+legacy}
+    if any(m.start() not in known for m in MARKER_LIKE.finditer(text)):
+        raise ValueError("unsupported or malformed span marker")
+    if markers and legacy:
+        raise ValueError("mixed paired and legacy marker styles")
+    if markers:
+        spans=[]
+        opened=None
+        end=0
+        for m in markers:
+            if opened is None:
+                if m["kind"]!=lang or text[end:m.start()].strip():
+                    raise ValueError("invalid draft markers or unassigned text")
+                opened=m
+            else:
+                if m["kind"]!="END" or m["id"]!=opened["id"]:
+                    raise ValueError("nested, mismatched or missing END")
+                # Header match ends immediately before the line break. Keep
+                # the same body-relative offsets as the original parser.
+                body_start=opened.end()
+                if text[body_start:body_start+1]!="\n":
+                    raise ValueError("missing marker line break")
+                spans.append((opened["id"],text[body_start+1:m.start()]))
+                end=m.end()
+                opened=None
+        if opened is not None or text[end:].strip():
+            raise ValueError("unclosed span or unassigned text")
+    elif legacy:
+        # Legacy exports can have a title/preamble before the first marker.
+        # Scope is the explicitly marked spans only, as before.
+        spans=[(m[1],text[m.end():legacy[i+1].start() if i+1<len(legacy) else len(text)]) for i,m in enumerate(legacy)]
     else:
-        matches=list(LEGACY.finditer(text))
-        if not matches:
-            raise ValueError("no known draft markers")
-        spans=[(m[1],text[m.end():matches[i+1].start() if i+1<len(matches) else len(text)]) for i,m in enumerate(matches)]
+        raise ValueError("no known draft markers")
     if len({sid for sid,_ in spans})!=len(spans) or any(not t.strip() for _,t in spans):
         raise ValueError("duplicate or empty span")
     return dict(spans)
@@ -50,7 +82,7 @@ def filter_rows(rows, drafts):
         if r["rule"]!="BURMESE_OUTSIDE_EXPLICIT_MARKER":
             continue
         talk,lang,sid=r["talk"],r["lang"],r["span"]
-        if not re.fullmatch(r"\d\.\d{3}",talk) or lang not in ("EN","VI") or not re.fullmatch(r"P\d{3}",sid):
+        if not re.fullmatch(r"\d\.\d{3}",talk) or lang not in ("EN","VI") or not valid_span_id(sid):
             raise ValueError("invalid row locator")
         key=(talk,lang)
         if key not in cache:
@@ -60,6 +92,8 @@ def filter_rows(rows, drafts):
         digest,spans=cache[key]
         if digest!=r[f"{lang}_sha256"]:
             raise ValueError("source SHA mismatch")
+        if sid not in spans:
+            raise ValueError("span absent from pinned draft")
         t=spans[sid];a,b=int(r["offset_start_in_span"]),int(r["offset_end_in_span"])
         if not (0<=a<b<=len(t)) or t[a:b]!=r["before"]:
             raise ValueError("source locator mismatch")
