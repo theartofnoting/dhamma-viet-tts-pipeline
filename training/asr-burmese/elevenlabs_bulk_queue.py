@@ -110,11 +110,18 @@ def scope(r):
     if not r.get("raw_locator","").strip() or not r.get("source_id","").strip():
         raise Hold("MISSING_SOURCE_LOCATOR")
 
+def receipt_reference(r):
+    return bool(r.get("scribe_receipt_id","").strip() or r.get("scribe_receipt_path","").strip()
+                or r.get("scribe_receipt_sha256","").strip())
+
+def owner_decision(r):
+    note=r.get("owner_resolution","").strip()
+    return (r.get("processing_state","").strip().upper()=="OWNER_RESOLVED" or
+            bool(note and not note.upper().startswith(("NONE","UNKNOWN","NOT_"))))
+
 def existing_record(r):
     # A historical reference alone is a protective no-retry fact, not PASS.
-    return bool(r.get("scribe_receipt_id","").strip() or r.get("scribe_receipt_path","").strip()
-                or r.get("scribe_receipt_sha256","").strip()
-                or r.get("processing_state","").strip().upper() in TERMINAL)
+    return receipt_reference(r) or r.get("processing_state","").strip().upper() in TERMINAL
 
 def receipt_job(r,a,b):
     return {"source_id":r["source_id"],"source_sha256":sha_field(r["source_sha256"]),
@@ -247,7 +254,7 @@ def _run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fal
             elif q.get("kind")=="text": text_jobs+=1
             else: raise Hold("UNKNOWN_RESERVATION")
     prior=prior_clip_sha(out) if execute else set()
-    historical={r.get("clip_sha256") for r in rows if existing_record(r) or r.get("owner_resolution","").strip() or r.get("processing_state","").upper()=="HOLD"}
+    historical={r.get("clip_sha256") for r in rows if existing_record(r) or owner_decision(r) or r.get("processing_state","").upper()=="HOLD"}
     seen=set(); report=[]
     def record(row):
         raw=canonical(row)
@@ -258,7 +265,7 @@ def _run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fal
         item={"target_id":r["target_id"],"status":"HOLD","reason":"","scribe_receipt_path":"",
               "scribe_receipt_sha256":"","compare_status":"NOT_RUN","deepseek_status":"NOT_RUN",**NO_FLAGS}
         try:
-            if r.get("owner_resolution","").strip() or r.get("processing_state","").upper()=="OWNER_RESOLVED":
+            if not receipt_reference(r) and owner_decision(r):
                 item.update(status="SKIP_OWNER",reason="OWNER_DECISION_NOT_REPROCESSED")
                 record(item);continue
             if existing_record(r):
@@ -339,12 +346,15 @@ def _run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fal
     byid={r["target_id"]:r for r in rows}
     for item in report:
         c=contexts.get(item["target_id"]);r=byid[item["target_id"]]
-        if not c or not deepseek_execute:continue
+        if not c:continue
+        if (c.get("deepseek_receipt_id","").strip() or c.get("deepseek_receipt_path","").strip() or c.get("deepseek_receipt_sha256","").strip()
+                or c.get("processing_state","").strip().upper()!="READY_APPROVED_MISSING_DEEPSEEK"):
+            item["deepseek_status"]="SKIP_TEXT_EXISTING_OR_NOT_EXPLICITLY_READY"
+            continue
+        if not deepseek_execute:
+            item["deepseek_status"]="TEXT_DRY_RUN_NO_POST"
+            continue
         try:
-            if (c.get("deepseek_receipt_id","").strip() or c.get("deepseek_receipt_path","").strip() or c.get("deepseek_receipt_sha256","").strip()
-                    or c.get("processing_state","").strip().upper()!="READY_APPROVED_MISSING_DEEPSEEK"):
-                item["deepseek_status"]="SKIP_TEXT_EXISTING_OR_NOT_EXPLICITLY_READY"
-                continue
             if item["status"]=="SKIP_OWNER" or not item["scribe_receipt_sha256"]:
                 raise Hold("TEXT_REQUIRES_ACTUAL_VALIDATED_SCRIBE_RECEIPT")
             if (c.get("scope_status")!=OWNER or not truth(c.get("owner_approved"))
@@ -382,12 +392,14 @@ def _run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fal
             item["deepseek_status"]="COLLECTED_TEXT_ONLY"
         except (Hold,cmp.ReviewError,OSError,TypeError,ValueError,KeyError,RuntimeError) as e:
             item["deepseek_status"]=str(e) if isinstance(e,(Hold,cmp.ReviewError)) else "TEXT_HOLD_NO_RETRY"
-    if deepseek_execute:
+    if contexts:
         for row in report:
             raw=canonical(row)
             cmp.checkpoint(out/"queue_checkpoints"/(row["target_id"]+"-"+digest(raw)+".json"),raw)
     summary={"schema_version":VERSION,"queue_sha256":digest(safe_private(queue_csv).read_bytes()),
-             "counts":dict(Counter(r["status"] for r in report)),"targets":report}
+             "counts":dict(Counter(r["status"] for r in report)),
+             "text_counts":dict(Counter(r["deepseek_status"] for r in report if r["deepseek_status"]!="NOT_RUN")),
+             "targets":report}
     raw=canonical(summary); base=out/("bulk-summary-"+digest(raw))
     cmp.checkpoint(base.with_suffix(".json"),raw)
     import io

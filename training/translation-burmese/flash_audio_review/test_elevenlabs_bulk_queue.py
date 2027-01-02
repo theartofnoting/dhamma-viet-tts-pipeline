@@ -81,6 +81,12 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(r["targets"][0]["reason"],"EXISTING_REFERENCE_NO_LOCAL_READBACK_NO_RETRY")
         self.assertFalse(r["targets"][0]["scribe_receipt_sha256"]);self.assertEqual(a.calls,0)
 
+    def test_historical_receipt_precedes_owner_notes(self):
+        self.write_queue(dict(self.row,scribe_receipt_id="existing",processing_state="PROCESSED_NO_RETRY",
+                              owner_resolution="NONE_SEMANTIC_DECISION_IN_SCOPED_LEDGER"))
+        a=self.adapter();r=self.exec(a)
+        self.assertEqual(r["counts"],{"SKIP_EXISTING":1});self.assertEqual(a.calls,0)
+
     def test_owner_hold_and_same_physical_historical_clip(self):
         self.write_queue(dict(self.row,target_id="old",owner_resolution="owner decision"),self.row)
         a=self.adapter()
