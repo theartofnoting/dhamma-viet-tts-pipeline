@@ -337,6 +337,10 @@ def run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fals
         c=contexts.get(item["target_id"]);r=byid[item["target_id"]]
         if not c or not deepseek_execute:continue
         try:
+            if (c.get("deepseek_receipt_id","").strip() or c.get("deepseek_receipt_sha256","").strip()
+                    or c.get("processing_state","").strip().upper()!="READY_APPROVED_MISSING_DEEPSEEK"):
+                item["deepseek_status"]="SKIP_TEXT_EXISTING_OR_NOT_EXPLICITLY_READY"
+                continue
             if item["status"]=="SKIP_OWNER" or not item["scribe_receipt_sha256"]:
                 raise Hold("TEXT_REQUIRES_ACTUAL_VALIDATED_SCRIBE_RECEIPT")
             if (c.get("scope_status")!=OWNER or not truth(c.get("owner_approved"))

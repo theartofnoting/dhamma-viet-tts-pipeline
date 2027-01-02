@@ -111,4 +111,15 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(self.exec(a)["targets"][0]["reason"],"PRIOR_ATTEMPT_OR_RESERVATION_NO_RETRY")
         self.assertEqual(a.calls,0)
 
+    def test_existing_text_context_no_retry(self):
+        self.write_queue(dict(self.row,scribe_receipt_id="existing",processing_state="PROCESSED"))
+        ctx=self.root/"ctx.csv"
+        ctx.write_text("target_id,processing_state,deepseek_receipt_id\nsynthetic-1,PROCESSED_NO_RETRY,old-text\n")
+        class Deep:
+            hard_token_cap=100
+            hard_cost_cap_usd=.01
+            def review_once(self,*args): raise AssertionError("must not be sent")
+        r=self.runq(context_csv=ctx,deepseek_adapter=Deep(),deepseek_execute=True,max_deepseek_jobs=1)
+        self.assertEqual(r["targets"][0]["deepseek_status"],"SKIP_TEXT_EXISTING_OR_NOT_EXPLICITLY_READY")
+
 if __name__=="__main__":unittest.main()
