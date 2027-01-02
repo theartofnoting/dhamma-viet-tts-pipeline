@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-VERSION = 2
+VERSION = 3
 REPO = Path(__file__).resolve().parents[2]
 SHA = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -278,6 +278,39 @@ def normalized_word_map(words, scribe):
     return normalized, mapped
 
 
+def ambiguous_numeric_edge(text, start, form):
+    """A decimal target must not be extracted from a larger numeric run.
+
+    Context anchors need not be token boundaries. Conservatively treat adjacent
+    decimal digits through bare spacing/punctuation/signs as ambiguous; pin
+    the complete number or sequence instead of a substring.
+    """
+    def separator(c):
+        category = unicodedata.category(c)
+        return c.isspace() or category[0] in "PMSZ" or category in ("Cf", "Cc")
+    # Examine form edges past any punctuation wrapping the numeral.
+    lo, hi = 0, len(form)
+    while lo < hi and separator(form[lo]):
+        lo += 1
+    while hi > lo and separator(form[hi - 1]):
+        hi -= 1
+    if lo >= hi:
+        return False
+    if form[lo].isdecimal():
+        j = start - 1
+        while j >= 0 and separator(text[j]):
+            j -= 1
+        if j >= 0 and text[j].isdecimal():
+            return True
+    if form[hi - 1].isdecimal():
+        j = start + len(form)
+        while j < len(text) and separator(text[j]):
+            j += 1
+        if j < len(text) and text[j].isdecimal():
+            return True
+    return False
+
+
 def match(words, target, scribe):
     # Native Tiny word tokens omit spacing; join with a separator without fusing
     # adjacent numeric tokens. Scribe supplies explicit spacing.
@@ -311,6 +344,8 @@ def match(words, target, scribe):
     if len(hits) != 1:
         fail("TARGET_UNLOCATED_OR_AMBIGUOUS")
     form, start = hits[0]
+    if ambiguous_numeric_edge(normalized, start, form):
+        fail("AMBIGUOUS_NUMERIC_BOUNDARY")
     indices = {i for _, i in mapped[start:start + len(form)] if i is not None}
     if not indices:
         fail("MISSING_TARGET_WORD_CLOCK")

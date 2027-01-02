@@ -40,7 +40,9 @@ Do not run an ASR again merely to populate this tool.
    No fuzzy matching, phonetic substitution, canonical correction, or
    automatic conversion of a number word into a numeral. NFC/Unicode decimal
    digits and limited whitespace normalization only; punctuation and
-   numeric delimiters are preserved. The exact matched target is mapped to word clocks in each transcript; these
+   numeric delimiters are preserved. A decimal target adjoining other digits even
+   across whitespace or punctuation is ambiguous (e.g. 20 within 120); pin the
+   complete numeral/sequence instead. The exact matched target is mapped to word clocks in each transcript; these
    two intervals must overlap and their centers be within one second. If an
    existing clip does not contain context, the comparator records HOLD, not an
    excuse to rerun paid ASR.
@@ -87,6 +89,7 @@ The public synthetic CLI tests run through the repository's existing
 `training/translation-burmese/flash_audio_review` unittest CI discovery.
 They test number, polarity, term, source/clip/clock mismatches, missing
 receipts, duplicate semantic scope despite changed alternatives, disjoint target word
-clocks, nested privacy HOLD, unrelated RAW span, resume, contextual overlap,
+clocks, nested privacy HOLD, unrelated RAW span, fused and separated Unicode
+numeric boundary ambiguity, resume, contextual overlap,
 and owner decisions.
 These tests validate the comparator, not model accuracy or actual recordings.

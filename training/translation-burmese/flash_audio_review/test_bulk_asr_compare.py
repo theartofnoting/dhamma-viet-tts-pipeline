@@ -274,5 +274,59 @@ class BulkCompareTests(unittest.TestCase):
         self.assertEqual(self.run_cli([job])[0]["reason"], "SCOPED_RAW_PIN_MISMATCH")
 
 
+    def test_number_not_substring_of_fused_unicode_left(self):
+        job, tr, sr = self.make(tiny="၂၀", scribe="၂၀", values=["၂၀"], left="၁", right="ထပ်")
+        # Both models returned one fused token (120), not standalone 20.
+        tr["words"] = [{"text": "၁၂၀ထပ်", "start": 101, "end": 104}]
+        sr["text"] = "၁၂၀ထပ်"
+        sr["words"] = [{"text": "၁၂၀ထပ်", "original_sec": [101, 104], "clip_relative_sec": [1, 4]}]
+        job["receipts"] = {"tiny": self.receipt("tiny", tr), "scribe": self.receipt("scribe", sr)}
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["status"], "HOLD")
+        for name in ("tiny", "scribe"):
+            self.assertEqual(row["machine_readings"][name]["reason"], "AMBIGUOUS_NUMERIC_BOUNDARY")
+
+    def test_number_not_substring_across_separator(self):
+        job, tr, sr = self.make(tiny="၂၀", scribe="၂၀", values=["၂၀"], left="၁၊", right="ထပ်")
+        tr["words"] = [{"text": "၁၊၂၀ထပ်", "start": 101, "end": 104}]
+        sr["text"] = "၁၊၂၀ထပ်"
+        sr["words"] = [{"text": "၁၊၂၀ထပ်", "original_sec": [101, 104], "clip_relative_sec": [1, 4]}]
+        job["receipts"] = {"tiny": self.receipt("tiny", tr), "scribe": self.receipt("scribe", sr)}
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["status"], "HOLD")
+        self.assertEqual(row["machine_readings"]["tiny"]["reason"], "AMBIGUOUS_NUMERIC_BOUNDARY")
+
+    def test_number_not_substring_of_fused_right(self):
+        job, tr, sr = self.make(tiny="၃", scribe="၃", values=["၃"], left="အဆင့်", right="၀၀")
+        tr["words"] = [{"text": "အဆင့်၃၀၀", "start": 101, "end": 104}]
+        sr["text"] = "အဆင့်၃၀၀"
+        sr["words"] = [{"text": "အဆင့်၃၀၀", "original_sec": [101, 104], "clip_relative_sec": [1, 4]}]
+        job["receipts"] = {"tiny": self.receipt("tiny", tr), "scribe": self.receipt("scribe", sr)}
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["status"], "HOLD")
+        self.assertEqual(row["machine_readings"]["scribe"]["reason"], "AMBIGUOUS_NUMERIC_BOUNDARY")
+
+    def test_standalone_decimal_and_complete_sequence_still_agree(self):
+        job, _, _ = self.make(tiny="၂၀", scribe="20", values=["20"], left="အထပ်", right="ထပ်")
+        self.assertEqual(self.run_cli([job])[0]["status"], EXACT)
+        # A complete explicitly anchored sequence is a valid target; the tool
+        # must not silently match only one internal number.
+        job, _, _ = self.make(tiny="1၊20", scribe="1၊20", values=["1၊20"], left="before", right="after")
+        self.assertEqual(self.run_cli([job])[0]["status"], EXACT)
+
+
+    def test_invisible_unicode_separator_cannot_hide_adjacent_digits(self):
+        job, tr, sr = self.make(tiny="20", scribe="20", values=["20"], left="١\u200b", right="ထပ်")
+        # Arabic-Indic one plus a zero-width separator is still adjacent digits.
+        fused = "١\u200b20ထပ်"
+        tr["words"] = [{"text": fused, "start": 101, "end": 104}]
+        sr["text"] = fused
+        sr["words"] = [{"text": fused, "original_sec": [101, 104], "clip_relative_sec": [1, 4]}]
+        job["receipts"] = {"tiny": self.receipt("tiny", tr), "scribe": self.receipt("scribe", sr)}
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["status"], "HOLD")
+        self.assertEqual(row["machine_readings"]["tiny"]["reason"], "AMBIGUOUS_NUMERIC_BOUNDARY")
+
+
 if __name__ == "__main__":
     unittest.main()
