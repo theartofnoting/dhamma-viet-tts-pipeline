@@ -73,6 +73,14 @@ class QueueTest(unittest.TestCase):
         a=self.adapter()
         r=self.exec(a)
         self.assertEqual(r["counts"],{"SKIP_EXISTING":1});self.assertEqual(a.calls,0)
+    def test_missing_historical_local_receipt_is_skip_not_retry(self):
+        self.write_queue(dict(self.row,scribe_receipt_id="existing",scribe_receipt_path="gone.json",
+                              scribe_receipt_sha256="f"*64,processing_state="PROCESSED"))
+        a=self.adapter();r=self.exec(a)
+        self.assertEqual(r["counts"],{"SKIP_EXISTING":1})
+        self.assertEqual(r["targets"][0]["reason"],"EXISTING_REFERENCE_NO_LOCAL_READBACK_NO_RETRY")
+        self.assertFalse(r["targets"][0]["scribe_receipt_sha256"]);self.assertEqual(a.calls,0)
+
     def test_owner_hold_and_same_physical_historical_clip(self):
         self.write_queue(dict(self.row,target_id="old",owner_resolution="owner decision"),self.row)
         a=self.adapter()

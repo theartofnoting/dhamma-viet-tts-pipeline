@@ -266,9 +266,13 @@ def _run_queue(queue_csv, private_root, output_dir, *, adapter=None, execute=Fal
                 if r.get("scribe_receipt_path","").strip() and r.get("scribe_receipt_sha256","").strip():
                     a,b=parse_clip(r)
                     p=bound(root,r["scribe_receipt_path"])
-                    h,_=validate_scribe(p,r,a,b,r["scribe_receipt_sha256"])
-                    item.update(reason="EXISTING_RECEIPT_VALIDATED_NO_RETRY",scribe_receipt_path=str(p),
-                                scribe_receipt_sha256=h)
+                    if p.is_file():
+                        h,_=validate_scribe(p,r,a,b,r["scribe_receipt_sha256"])
+                        item.update(reason="EXISTING_RECEIPT_VALIDATED_NO_RETRY",scribe_receipt_path=str(p),
+                                    scribe_receipt_sha256=h)
+                    else:
+                        sha_field(r["scribe_receipt_sha256"])
+                        item["reason"]="EXISTING_REFERENCE_NO_LOCAL_READBACK_NO_RETRY"
                 record(item);continue
             if r.get("processing_state","").upper()!=NEW:
                 raise Hold("NOT_APPROVED_NEW_MISSING_TASK")
