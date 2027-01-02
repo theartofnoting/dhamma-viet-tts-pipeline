@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
 REPO = Path(__file__).resolve().parents[2]
 SHA = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -44,7 +44,7 @@ def json_bytes(obj):
 
 
 def pin(value):
-    if not isinstance(value, str) or not SHA.fullmatch(value):
+    if not isinstance(value, str) or not SHA.fullmatch(value) or value == "0" * 64:
         fail("MISSING_OR_INVALID_SHA")
     return value
 
@@ -128,14 +128,22 @@ def checked_words(items, window, scribe=False):
     return result
 
 
+def _safe_scope_flags(record):
+    if any(record.get(k) is True for k in ("role_hold", "privacy_hold", "rights_hold", "chant_hold",
+                                         "acoustic_pass", "publication_pass", "tts_pass")):
+        fail("RECEIPT_HOLD_OR_UNSUPPORTED_PASS")
+    if record.get("holds"):
+        fail("RECEIPT_HOLD")
+    for key in ("scope_status", "role_status", "privacy_status", "rights_status", "chant_status"):
+        value = record.get(key)
+        if isinstance(value, str) and "HOLD" in value.upper():
+            fail("RECEIPT_HOLD")
+
+
 def _safe_receipt(receipt, allowed_status):
     if receipt.get("status", receipt.get("gate")) not in allowed_status:
         fail("RECEIPT_NOT_MACHINE_EVIDENCE")
-    if any(receipt.get(k) is True for k in ("role_hold", "privacy_hold", "rights_hold", "chant_hold",
-                                           "acoustic_pass", "publication_pass", "tts_pass")):
-        fail("RECEIPT_HOLD_OR_UNSUPPORTED_PASS")
-    if receipt.get("holds"):
-        fail("RECEIPT_HOLD")
+    _safe_scope_flags(receipt)
 
 
 def scribe_words(doc, job, clip):
@@ -159,7 +167,7 @@ def scribe_words(doc, job, clip):
     if (not number(r.get("clip_duration_s")) or
             abs(r["clip_duration_s"] - (clip[1] - clip[0])) > 0.02):
         fail("CLIP_DURATION_MISMATCH")
-    if doc.get("out_of_range_words_rejected", 0) != 0:
+    if doc.get("out_of_range_words_rejected") != 0:
         fail("SCRIBE_WORDS_REJECTED")
     words = checked_words(doc.get("words"), clip, scribe=True)
     if normalize("".join(w[0] for w in words)) != normalize(doc.get("text")):
@@ -178,6 +186,16 @@ def tiny_windows(doc, job, clip):
         fail("WRONG_TINY_MODEL")
     if doc.get("audio_sha256", doc.get("source_sha256")) != job["source_sha256"]:
         fail("SOURCE_SHA_MISMATCH")
+    if isinstance(model, dict) or "source_range_utf16" in doc or "raw_sha256" in doc:
+        raw = job.get("raw_pin")
+        if not isinstance(raw, dict):
+            fail("MISSING_SCOPED_RAW_PIN")
+        bounds = raw.get("source_range_utf16")
+        if not isinstance(bounds, list) or len(bounds) != 2 or any(type(x) is not int for x in bounds) or not 0 <= bounds[0] < bounds[1]:
+            fail("INVALID_SCOPED_RAW_RANGE")
+        if (doc.get("source_range_utf16") != bounds or doc.get("raw_sha256") != pin(raw.get("raw_sha256"))
+                or doc.get("source_sha256") != pin(raw.get("source_sha256"))):
+            fail("SCOPED_RAW_PIN_MISMATCH")
     source_id = doc.get("source_id", doc.get("audio_id"))
     if job.get("source_id") and source_id and source_id != job["source_id"]:
         fail("SOURCE_ID_MISMATCH")
@@ -189,6 +207,11 @@ def tiny_windows(doc, job, clip):
         entries = [doc]
     out = []
     for w in entries:
+        if not isinstance(w, dict):
+            fail("INVALID_TINY_WINDOW")
+        _safe_scope_flags(w)
+        if w.get("status") is not None and w["status"] not in TINY_STATUS:
+            fail("TINY_WINDOW_NOT_MACHINE_EVIDENCE")
         window = interval(w.get("window", w.get("clip_original_sec",
                           w.get("clip_original_s", w.get("search_window_sec")))))
         if not window[0] <= clip[0] < clip[1] <= window[1]:
@@ -224,11 +247,41 @@ def tiny_windows(doc, job, clip):
     return out[0]
 
 
-def match(words, target, scribe):
-    # Native Tiny word tokens omit spacing; join them with a separator to avoid
-    # accidentally fusing adjacent numeric tokens. Scribe supplies explicit spacing.
+def normalized_word_map(words, scribe):
+    """Map normalized evidence characters to word clocks; fail on cross-token
+    normalization that would make this mapping approximate."""
     render = "".join(x[0] for x in words) if scribe else " ".join(x[0] for x in words)
-    normalized = normalize(render)
+    chars = []
+    for i, (text, _, _) in enumerate(words):
+        if i and not scribe:
+            chars.append((" ", None))
+        for c in unicodedata.normalize("NFC", text):
+            chars.append((str(unicodedata.decimal(c)) if c.isdecimal() else c, i))
+    collapsed = []
+    for c, i in chars:
+        if c.isspace():
+            if collapsed and collapsed[-1][0] != " ":
+                collapsed.append((" ", None))
+        else:
+            collapsed.append((c, i))
+    if collapsed and collapsed[-1][0] == " ":
+        collapsed.pop()
+    mapped = []
+    for j, (c, i) in enumerate(collapsed):
+        if c == " " and not (j and j + 1 < len(collapsed) and
+                             collapsed[j - 1][0].isdecimal() and collapsed[j + 1][0].isdecimal()):
+            continue
+        mapped.append((c, i))
+    normalized = "".join(x[0] for x in mapped)
+    if normalized != normalize(render):
+        fail("UNSAFE_CROSS_WORD_NORMALIZATION")
+    return normalized, mapped
+
+
+def match(words, target, scribe):
+    # Native Tiny word tokens omit spacing; join with a separator without fusing
+    # adjacent numeric tokens. Scribe supplies explicit spacing.
+    normalized, mapped = normalized_word_map(words, scribe)
     left, right = normalize(target.get("left")), normalize(target.get("right"))
     if not left or not right:
         fail("MISSING_CONTEXT_ANCHOR")
@@ -236,7 +289,7 @@ def match(words, target, scribe):
     if not isinstance(values, list) or not values:
         fail("MISSING_TARGET_VALUES")
     forms = [normalize(x) for x in values]
-    if any(not x for x in forms) or len(forms) != len(set(forms)):
+    if any(not x or not any(c.isalnum() for c in x) for x in forms) or len(forms) != len(set(forms)):
         fail("INVALID_OR_DUPLICATE_TARGET_VARIANT")
     if target.get("kind") not in ("number", "polarity", "term"):
         fail("INVALID_TARGET_KIND")
@@ -254,19 +307,26 @@ def match(words, target, scribe):
         while at >= 0:
             starts.append(at)
             at = normalized.find(needle, at + 1)
-        hits.extend([form] * len(starts))
+        hits.extend((form, start + len(left)) for start in starts)
     if len(hits) != 1:
         fail("TARGET_UNLOCATED_OR_AMBIGUOUS")
-    # Zero-duration lexical pieces (including collapsed numeral tokens) cannot
-    # establish a valid word clock for an automatic agreement. Ignore spacing/punctuation.
-    if any(a == b and any(c.isalnum() or c.isalpha() or unicodedata.category(c).startswith("M")
-                         for c in text) for text, a, b in words):
+    form, start = hits[0]
+    indices = {i for _, i in mapped[start:start + len(form)] if i is not None}
+    if not indices:
+        fail("MISSING_TARGET_WORD_CLOCK")
+    selected = [words[i] for i in sorted(indices)]
+    # Collapsed numeral/lexical target tokens do not establish target time.
+    if any(a == b and any(c.isalnum() or unicodedata.category(c).startswith("M")
+                         for c in text) for text, a, b in selected):
         fail("ZERO_DURATION_LEXICAL_TOKEN")
-    return hits[0]
+    bounds = [min(x[1] for x in selected), max(x[2] for x in selected)]
+    if bounds[0] >= bounds[1]:
+        fail("MISSING_TARGET_WORD_CLOCK")
+    return {"target": form, "target_word_sec": bounds}
 
 
 def result(job, manifest_dir):
-    row = {"target_id": job["target_id"], "status": HOLD, "reason": "", "agreement": None,
+    row = {"target_id": job["target_id"], "target_locator": job.get("target_locator"), "status": HOLD, "reason": "", "agreement": None,
            "audio_pass": False, "role_pass": False, "rights_pass": False,
            "tts_pass": False, "publication_pass": False, "training_eligible": False,
            "source_sha256": job.get("source_sha256"), "clip_sha256": job.get("clip_sha256"),
@@ -303,7 +363,7 @@ def result(job, manifest_dir):
         readings = {}
         for label, words, is_scribe in (("scribe", sw, True), ("tiny", tw, False)):
             try:
-                readings[label] = {"target": match(words, target, is_scribe), "reason": "EXACT_CONTEXT_MATCH"}
+                readings[label] = dict(match(words, target, is_scribe), reason="EXACT_CONTEXT_MATCH")
             except ReviewError as exc:
                 readings[label] = {"target": None, "reason": str(exc)}
         row["machine_readings"] = readings
@@ -312,6 +372,10 @@ def result(job, manifest_dir):
             fail("ONE_OR_BOTH_TARGETS_UNRESOLVED")
         if s != t:
             fail("MACHINE_TARGET_DISAGREEMENT")
+        a, b = readings["scribe"]["target_word_sec"], readings["tiny"]["target_word_sec"]
+        # Same text elsewhere in a single clip is not agreement about this target.
+        if min(a[1], b[1]) <= max(a[0], b[0]) or abs(sum(a)/2 - sum(b)/2) > 1:
+            fail("MACHINE_TARGET_WORD_TIME_DISAGREEMENT")
         row.update(status=EXACT if exact else CONTEXT,
                    reason="EXACT_TARGET_AND_CONTEXT_MATCH", agreement=s)
     except ReviewError as exc:
@@ -342,7 +406,7 @@ def run(manifest_path, output_dir):
     jobs = manifest.get("targets")
     if not isinstance(jobs, list) or not jobs:
         fail("EMPTY_TARGETS")
-    ids, scopes = set(), set()
+    ids, scopes, contexts = set(), set(), set()
     for j in jobs:
         if not isinstance(j, dict):
             fail("INVALID_TARGET")
@@ -350,11 +414,22 @@ def run(manifest_path, output_dir):
         if not isinstance(name, str) or not ID.fullmatch(name) or name in ids:
             fail("DUPLICATE_OR_INVALID_TARGET_ID")
         ids.add(name)
-        scope = sha(json_bytes([j.get("source_sha256"), j.get("absolute_source_sec"),
-                                j.get("clip_sha256"), j.get("target")]))
+        locator = j.get("target_locator")
+        if not isinstance(locator, str) or not locator.strip() or len(locator) > 200:
+            fail("MISSING_OR_INVALID_TARGET_LOCATOR")
+        # Stable semantic identity is not changed by alternatives, new clip,
+        # or another ID; avoid reprocessing owner-resolved targets.
+        scope = sha(json_bytes([j.get("source_sha256"), locator.strip()]))
         if scope in scopes:
             fail("DUPLICATE_TARGET_SCOPE")
         scopes.add(scope)
+        target = j.get("target")
+        if isinstance(target, dict) and isinstance(target.get("left"), str) and isinstance(target.get("right"), str):
+            context = sha(json_bytes([j.get("source_sha256"), j.get("absolute_source_sec"), j.get("clip_sha256"),
+                                      target.get("kind"), normalize(target["left"]), normalize(target["right"])]))
+            if context in contexts:
+                fail("DUPLICATE_TARGET_CONTEXT")
+            contexts.add(context)
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     rows = []
     for job in jobs:
@@ -373,7 +448,7 @@ def run(manifest_path, output_dir):
     prefix = "summary-" + sha(payload)
     checkpoint(out / (prefix + ".json"), payload)
     buf = io.StringIO(newline="")
-    fields = ["target_id", "status", "reason", "agreement", "source_sha256", "clip_sha256",
+    fields = ["target_id", "target_locator", "status", "reason", "agreement", "source_sha256", "clip_sha256",
               "absolute_source_sec", "receipt_sha256", "machine_readings", "owner_resolution_ref",
               "audio_pass", "role_pass", "rights_pass",
               "tts_pass", "publication_pass", "training_eligible", "job_sha256"]

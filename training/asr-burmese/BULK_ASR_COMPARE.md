@@ -7,7 +7,8 @@ Use the already-saved private Scribe JSON and TinyASR JSON receipts first.
 Do not run an ASR again merely to populate this tool.
 
 1. From your existing private clip/receipt manifest collect a row per unresolved
-   target. Use the existing ASR receipts in the review folder; match original
+   target; give each a stable `target_locator` (the exact RAW offset/span or existing
+   ledger locator), independent of spelling alternatives or job ID. Use the existing ASR receipts in the review folder; match original
    audio SHA, target locator, and the exact approved clip window. A previously
    owner-resolved target is a KEEP, not a new machine verification.
 2. Copy the synthetic `bulk_asr_compare_manifest.example.json` to a restricted
@@ -26,7 +27,10 @@ Do not run an ASR again merely to populate this tool.
    Pin both actual receipt file SHA-256s. The known Scribe shape uses a nested
    receipt with source/clip SHA/model and clip-relative plus original word
    clocks; TinyASR supports the existing local word receipt/window list, and
-   PR23 scoped notebook output. A TinyASR decoded PCM SHA is not a WAV SHA.
+   PR23 scoped notebook output. When a TinyASR receipt is RAW-scoped, also provide
+   `raw_pin` with `source_range_utf16`, `raw_sha256`, and `source_sha256` (the
+   exact RAW slice SHA). All three must match its receipt. A TinyASR decoded
+   PCM SHA is not a WAV SHA.
 4. Set `target.kind` to number, polarity, or term. Supply exact **left and
    right** bordering context and complete target words from the pinned
    review target, not a speculative new translation. `values` may list exact
@@ -36,8 +40,10 @@ Do not run an ASR again merely to populate this tool.
    No fuzzy matching, phonetic substitution, canonical correction, or
    automatic conversion of a number word into a numeral. NFC/Unicode decimal
    digits and limited whitespace normalization only; punctuation and
-   numeric delimiters are preserved. If an existing clip does not contain the
-   context, the comparator records HOLD, not an excuse to rerun paid ASR.
+   numeric delimiters are preserved. The exact matched target is mapped to word clocks in each transcript; these
+   two intervals must overlap and their centers be within one second. If an
+   existing clip does not contain context, the comparator records HOLD, not an
+   excuse to rerun paid ASR.
 5. Run through the actual local command, e.g. in your existing Colab session:
 
        python training/asr-burmese/compare_asr_receipts.py /private/manifest.json /private/review-output
@@ -53,7 +59,8 @@ Do not run an ASR again merely to populate this tool.
 
 - `SCOPED_EXACT_CLIP_MACHINE_AGREEMENT`: same source and same explicitly
   pinned physical clip SHA and interval in both receipts, matching complete
-  target and anchors, two distinct pinned ASR models, valid word clocks.
+  target and anchors, two distinct pinned ASR models, valid and overlapping
+  target word clocks.
 - `SCOPED_CONTEXTUAL_MACHINE_AGREEMENT_NOT_EXACT_CLIP`: original source SHA
   matches and Tiny's independently pinned contextual PCM window contains the
   Scribe clip. Only Tiny words fully inside the approved interval are tested.
@@ -79,5 +86,7 @@ private paths, or private result manifests belong in GitHub.
 The public synthetic CLI tests run through the repository's existing
 `training/translation-burmese/flash_audio_review` unittest CI discovery.
 They test number, polarity, term, source/clip/clock mismatches, missing
-receipts, duplicate scope, resume, contextual overlap, and owner decisions.
+receipts, duplicate semantic scope despite changed alternatives, disjoint target word
+clocks, nested privacy HOLD, unrelated RAW span, resume, contextual overlap,
+and owner decisions.
 These tests validate the comparator, not model accuracy or actual recordings.

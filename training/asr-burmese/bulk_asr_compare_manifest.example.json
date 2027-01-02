@@ -29,7 +29,8 @@
           "path": "synthetic_scribe.json",
           "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         }
-      }
+      },
+      "target_locator": "C001@synthetic"
     }
   ]
 }

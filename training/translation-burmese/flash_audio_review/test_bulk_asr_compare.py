@@ -56,7 +56,7 @@ class BulkCompareTests(unittest.TestCase):
         target = {"kind": kind, "left": left, "right": right, "values": values or [tiny]}
         if cue is not None:
             target["explicit_cue"] = cue
-        job = {"target_id": "synthetic-1", "source_sha256": SOURCE, "clip_sha256": CLIP,
+        job = {"target_id": "synthetic-1", "target_locator": "C001@100", "source_sha256": SOURCE, "clip_sha256": CLIP,
                "absolute_source_sec": [100, 108], "scope_status": "OWNER_APPROVED_ORDINARY_LECTURE",
                "holds": [], "target": target,
                "receipts": {"tiny": self.receipt("tiny", tr), "scribe": self.receipt("scribe", sr)}}
@@ -223,12 +223,55 @@ class BulkCompareTests(unittest.TestCase):
         tr.pop("model_revision")
         tr["audio_sha256"] = tr.pop("source_sha256")
         tr["source_sha256"] = PCM  # RAW range pin is distinct from original audio
+        tr["raw_sha256"] = SOURCE
+        tr["source_range_utf16"] = [10, 22]
+        job["raw_pin"] = {"raw_sha256": SOURCE, "source_range_utf16": [10, 22], "source_sha256": PCM}
         tr["search_window_sec"] = tr.pop("clip_original_sec")
         tr["chunks"] = [{"search_sec": tr["search_window_sec"],
                          "decoded_pcm_sha256": tr.pop("pcm_sha256")}]
         tr["status"] = "MACHINE_LOCATOR_OWNER_REVIEW"
         job["receipts"]["tiny"] = self.receipt("tiny", tr)
         self.assertEqual(self.run_cli([job])[0]["status"], CONTEXT)
+
+
+    def test_same_phrase_disjoint_clock_hold(self):
+        job, tr, _ = self.make()
+        for i, word in enumerate(tr["words"]):
+            word["start"], word["end"] = 104 + i, 105 + i
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        row = self.run_cli([job])[0]
+        self.assertEqual(row["reason"], "MACHINE_TARGET_WORD_TIME_DISAGREEMENT")
+        self.assertEqual(row["machine_readings"]["tiny"]["target_word_sec"], [105, 106])
+        self.assertEqual(row["machine_readings"]["scribe"]["target_word_sec"], [102, 103])
+
+    def test_nested_tiny_privacy_hold(self):
+        job, tr, _ = self.make(exact=False)
+        tr["windows"] = [{"window": tr.pop("clip_original_sec"), "words": tr.pop("words"),
+                          "pcm_sha256": tr.pop("pcm_sha256"), "privacy_hold": True}]
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        self.assertEqual(self.run_cli([job])[0]["reason"], "RECEIPT_HOLD_OR_UNSUPPORTED_PASS")
+
+    def test_owner_duplicate_alternatives_do_not_bypass(self):
+        job, _, _ = self.make()
+        other = copy.deepcopy(job)
+        job["owner_resolution"] = "synthetic-owner-keep"
+        other["target_id"] = "synthetic-2"
+        other["target"]["values"].append("74,000")
+        self.assertIn("DUPLICATE_TARGET_SCOPE", self.run_cli([job, other], expect_code=2))
+        other["target_locator"] = "different-spelling-of-same-locator"
+        self.assertIn("DUPLICATE_TARGET_CONTEXT", self.run_cli([job, other], expect_code=2))
+
+    def test_unrelated_pr23_raw_range_hold(self):
+        job, tr, _ = self.make(exact=False)
+        tr["model"] = {"engine": "tinyasr", "revision": REV}
+        tr["audio_sha256"] = tr.pop("source_sha256")
+        tr["source_sha256"] = PCM
+        tr["raw_sha256"] = SOURCE
+        tr["source_range_utf16"] = [10, 22]
+        tr["status"] = "MACHINE_LOCATOR_OWNER_REVIEW"
+        job["raw_pin"] = {"raw_sha256": SOURCE, "source_range_utf16": [23, 35], "source_sha256": PCM}
+        job["receipts"]["tiny"] = self.receipt("tiny", tr)
+        self.assertEqual(self.run_cli([job])[0]["reason"], "SCOPED_RAW_PIN_MISMATCH")
 
 
 if __name__ == "__main__":
