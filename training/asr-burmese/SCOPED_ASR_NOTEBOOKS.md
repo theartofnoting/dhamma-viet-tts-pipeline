@@ -1,6 +1,6 @@
-# TinyASR và Whisper: notebook rà bản chép tiếng Miến
+# TinyASR, Whisper và MMS: notebook rà bản chép tiếng Miến
 
-Hai notebook lưu **mã nguồn mẫu**, không lưu dữ liệu của dự án, lịch thực thi,
+Ba notebook lưu **mã nguồn mẫu**, không lưu dữ liệu của dự án, lịch thực thi,
 kết quả các cell, ID Drive, mật khẩu, khóa API hoặc bản chép thực tế.
 Đây là bản chuyển đổi an toàn từ quy trình đã dùng, không phải bản sao byte-for-byte
 của notebook riêng tư (lần tải bản gốc không hoàn tất). Không sửa notebook Colab
@@ -69,3 +69,28 @@ notebook sạch không output. Kiểm được logic và cấu trúc, không đo
 ASR trên audio thật. Cần chạy kiểm chứng riêng trên dữ liệu được phép truy cập.
 **MACHINE_ONLY_NOT_AUDIO_PASS**, không có chứng nhận audio/person/role/rights/TTS
 hay xác nhận đủ chất lượng xuất bản.
+
+## MMS (Meta) — chỉ đối chiếu clip đã duyệt chính xác
+
+`AON_MMS_Scoped_Review.ipynb` chạy CPU cục bộ, không gọi hosted API. Model
+[facebook/mms-1b-all](https://huggingface.co/facebook/mms-1b-all) và adapter
+`mya` được ghim revision, SHA trọng số, safetensors và không cho chạy remote code.
+Giấy phép [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): chỉ dùng
+phi thương mại theo điều kiện giấy phép; không phân phối trọng số trong repo.
+
+Dùng `mms_clip_manifest.example.json` làm mẫu riêng. Khác với TinyASR/Whisper,
+MMS CTC không có word clock, không tự tìm hoặc xác nhận mép đoạn. Mỗi clip
+phải có mốc gốc đã được người có thẩm quyền duyệt (không phải cửa sổ tìm kiếm
+ước lượng), SHA toàn audio, RAW, khoảng UTF-16 và SHA PCM cắt vật lý 16 kHz.
+Tạo pin PCM riêng theo đúng ffmpeg format của helper. Mỗi clip tối đa 30 giây.
+Mốc gốc không cộng offset lần nữa; không sinh mốc từng từ giả. Mặc định chỉ
+lưu receipt metadata với SHA của text; khi chủ sở hữu cho phép giữ lời nhận dạng
+của đúng clip, đặt `retain_clip_text: true` để lưu TXT riêng tư bên ngoài checkout.
+Không in transcript lên output. Kết quả trống không chứng minh không có lời nói.
+
+Biên nhận của thử nghiệm thực tế riêng tư không nằm trong repo. Những kiểm thử
+sau dùng PCM giả và recognizer giả; không kiểm chất lượng MMS thật:
+
+```sh
+python -m unittest -v test_scoped_asr.py test_mms_clip_review.py
+```
